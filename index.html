@@ -3858,8 +3858,12 @@ body:not(.photo-wall-active) #wt-crisp-title{display:none!important;}
       pB.fillRect(bandX,bandY,bandW,10); pB.fillRect(bandX,bandY+bandH-10,bandW,10);
       // 竖排文字工具：逐字直立下排（text-orientation:upright 观感，数字也不横倒）
       // 字体（七十四轮十三，用户：改成手写体 书法体）：华文行楷打头（本机 STXINGKA.TTF
-      // 实装），退化链 STXinwei/STKaiti/KaiTi 兜底 —— 行楷笔画连带，书法感最强
-      const HF = '"STXingkai","华文行楷","Xingkai SC","STXinwei","华文新魏","STKaiti","KaiTi","楷体","DFKai-SB",serif';
+      // 实装），退化链 STXinwei/STKaiti/KaiTi 兜底 —— 行楷笔画连带，书法感最强。
+      // ⭐ 2026-12-13（用户手机截图：历史卡变印刷宋体）—— phones/微信 WebView 里
+      //   STXingkai/KaiTi 等系统中文字体全不存在，旧链直接落到 serif=系统宋体。
+      //   页面已 @font-face 加载 QiaoPiHand(qiaopi-opening-hand.woff2)，把它放到链首，
+      //   移动端也能拿到书法体；与 CSS --f-hand 同源。
+      const HF = '"QiaoPiHand","STXingkai","华文行楷","Xingkai SC","STXinwei","华文新魏","STKaiti","KaiTi","楷体","DFKai-SB",serif';
       function vText(g,txt,cx,cyStart,font,color,gap){
         g.font=font; g.fillStyle=color; g.textAlign='center'; g.textBaseline='middle';
         let cy=cyStart;
@@ -3961,6 +3965,35 @@ body:not(.photo-wall-active) #wt-crisp-title{display:none!important;}
       historyCards.push(mesh);
     });
     envelopeParts.letter = historyCards;  // letter 现在是数组
+
+    // ⭐ 2026-12-13：手机/微信 WebView 没有 STXingkai/KaiTi 等系统中文字体，
+    //   canvas 首帧会落到 serif=宋体。显式等 QiaoPiHand WebFont 加载完成后重绘 6 张卡纹理，
+    //   这样移动端最终看到的仍是书法体（桌面字体链首项已是 QiaoPiHand，重绘幂等无害）。
+    //   只替换贴图内容，不动 mesh/材质/几何/交互，零副作用。
+    (function ensureHandFontOnCards(){
+      const redraw = function(){
+        historyCards.forEach(function(mesh, idx){
+          const st = historyStages[idx];
+          if(!st || !mesh.material) return;
+          const tex = makeHistoryCardTexture(st);
+          const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+          mats.forEach(function(m){
+            if(m.map && m.map !== tex){ const old = m.map; m.map = tex; if(old && old.dispose) old.dispose(); }
+            m.needsUpdate = true;
+          });
+        });
+      };
+      if(!document.fonts || !document.fonts.load){
+        try{ document.fonts?.ready?.then(redraw); }catch(e){}
+        return;
+      }
+      // 只要字体链首项 QiaoPiHand 尚未就绪，就等它；已就绪也重绘一次保证 canvas 用的是它。
+      try{
+        document.fonts.load('400 120px QiaoPiHand','形成阶段兴盛战乱').then(function(){
+          return document.fonts.ready;
+        }).then(redraw).catch(function(){});
+      }catch(e){}
+    })();
 
       // 封身：填满正背面之间的空腔，旋转/翻面时侧面不再透空（修"穿帮"）。
       // 厚度恰为两倍 halfGap（与两薄盒内侧面齐平），靠背面剔除避免与 slab 内面共面 z-fighting；
