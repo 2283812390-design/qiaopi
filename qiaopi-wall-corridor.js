@@ -124,8 +124,15 @@
         const resized = w !== width || h !== height;
         if (resized) {
           width = w; height = h;
-          fitX = Math.min(w / 1280, h / 650);
-          fitY = Math.max(.56, Math.min(fitX, h / 785));
+          // 走廊是**横向**隧道。旧口径 fitX=min(w/1280,h/650) 在竖屏被压到 ~0.30，
+          // 而 fitY 有 0.56 硬下限 → 横向 30% / 纵向 56% 的错配把走廊拉成一条巨大弧面
+          // （手机首屏只剩弧线+碎字，见 2026-12-13 用户截图）。
+          // 新口径：横纵同轴、等比缩放，杜绝拉伸错配；窄屏给 0.42 下限保证可读。
+          // 桌面 1280×800 时 s=1 → fitX=fitY=1，与原表现完全一致。
+          const designW = 1280, designH = 720;
+          const s = Math.min(w / designW, h / designH);
+          fitX = Math.max(0.42, Math.min(1, s));
+          fitY = fitX;
           // Restore the original camera-distance calibration: the first pair must enter
           // from both sides of the corridor together, not only from the left edge.
           const dpi = Math.min(devicePixelRatio || 1, 1.25);
