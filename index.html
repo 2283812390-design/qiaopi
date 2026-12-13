@@ -4243,9 +4243,13 @@ body:not(.photo-wall-active) #wt-crisp-title{display:none!important;}
       return (h * camera.aspect) / 2;
     }
 
+    function historyCardsScrollY(){
+      return mission.offsetTop - window.innerHeight;
+    }
+
     // 更新滚动进度
     function onScroll(){
-      const max = mission.offsetTop - window.innerHeight;
+      const max = historyCardsScrollY();
       scrollTarget = max > 0 ? clamp01(window.scrollY / max) : 0;
       const missionIn = window.scrollY > max + 32;
       if(document.body.classList.contains('history-mission-in') !== missionIn){
@@ -5351,40 +5355,40 @@ body:not(.photo-wall-active) #wt-crisp-title{display:none!important;}
     });
     window.__tunnelInfo = function(){ return { dur: TUNNEL_DUR, fly: TUNNEL_FLY, x: TUNNEL_WARP_X, flyDelay: FLY_DELAY }; };
 
-    // ⭐ 2026-12-13：历史卡片段「手指往回划 → 退回开屏页」根治。
-    //   实机复现（390×844 CDP 探针）：卡片展开到底后手指下划，scrollY 5469→613→0，
-    //   explode 1→0，visually 退回开屏；而 returnHome()/rewind 均未被调用（RH=[]）。
-    //   根因：照片墙的 wheel/touch 捕获监听在卡片段因 `!__photoWallActive` 直接 return，
-    //   回退方向的手势没有 JS 拦，落回浏览器原生 document 滚动 → 一路倒回顶部。
-    //   用户要求：这一段只能点 #history-mission-start 按钮进入下一段，手势不得回退。
-    //   修法：卡片段（explode≥0.92）单独在捕获阶段拦「回退方向」手势（手指下划 / 滚轮上滚），
-    //   仅锁回退、不锁前进（前进本就贴底），且不碰 rewind / journey / space / 弹窗 / 按钮 UI。
-    (function lockHistoryCardScroll(){
-      function blocked(){
-        if(window.__spaceActive || window.__rewindActive || window.__wallRewindDrive || window.__rwLoaderActive) return false;
-        if(document.body.classList.contains('rewinding') || document.body.classList.contains('journey-active')) return false;
-        if(window.__modalIsOpen && window.__modalIsOpen()) return false;
-        if(!window.__qiaopi || !window.__qiaopi.explode) return false;
-        return window.__qiaopi.explode() >= 0.92;   // 卡片行已展开 = 历史卡片段
+    // 从任务区可以退回卡片行，滚轮和触屏都停在卡片行的边界。
+    (function limitHistoryBackScroll(){
+      function scrollBack(e, delta){
+        if(delta >= 0 || !e.cancelable || window.__photoWallActive || window.__spaceActive) return;
+        if(window.__rewindActive || window.__wallRewindDrive || window.__rwLoaderActive) return;
+        if(document.body.classList.contains('rewinding') || window.__journeyLocked?.() || window.__modalIsOpen?.()) return;
+
+        const cardsY = historyCardsScrollY();
+        if(window.scrollY < cardsY && window.__qiaopi.explode() < 0.92) return;
+        e.preventDefault();
+        e.stopPropagation();
+        if(window.scrollY > cardsY){
+          window.scrollTo(0, Math.max(cardsY, window.scrollY + delta));
+        }
       }
-      function onUI(t){ return !!(t && t.closest && t.closest('#history-mission-start, #card-modal, #hud, button, a, select')); }
       window.addEventListener('wheel', function(e){
-        if(!blocked() || onUI(e.target)) return;
-        var dy = e.deltaY * (e.deltaMode === 1 ? 16 : (e.deltaMode === 2 ? innerHeight : 1));
-        if(dy < 0){ e.preventDefault(); e.stopPropagation(); }   // 上滚 = 页面回退，锁住
+        if(e.ctrlKey) return;
+        const step = e.deltaMode === 1 ? 16 : (e.deltaMode === 2 ? innerHeight : 1);
+        scrollBack(e, e.deltaY * step);
       }, { passive:false, capture:true });
-      var lockY = null;
+
+      let touchY = null;
       window.addEventListener('touchstart', function(e){
-        lockY = (e.touches.length === 1 && !onUI(e.target)) ? e.touches[0].clientY : null;
+        touchY = e.touches.length === 1 && !e.target.closest?.('button, a, select') ? e.touches[0].clientY : null;
       }, { passive:true, capture:true });
       window.addEventListener('touchmove', function(e){
-        if(lockY === null || e.touches.length !== 1){ lockY = null; return; }
-        if(!blocked() || onUI(e.target)){ lockY = e.touches[0].clientY; return; }
-        var ny = e.touches[0].clientY, down = ny - lockY;   // >0 手指下划 = 页面回退
-        lockY = ny;
-        if(down > 0 && e.cancelable){ e.preventDefault(); e.stopPropagation(); }
+        if(touchY === null || e.touches.length !== 1) return;
+        const y = e.touches[0].clientY;
+        scrollBack(e, touchY - y);
+        touchY = y;
       }, { passive:false, capture:true });
-      window.addEventListener('touchend', function(){ lockY = null; }, { passive:true, capture:true });
+      function clearTouch(){ touchY = null; }
+      window.addEventListener('touchend', clearTouch, { passive:true, capture:true });
+      window.addEventListener('touchcancel', clearTouch, { passive:true, capture:true });
     })();
     // ===== 第二十一轮：宇宙段（时光倒流的尽头）=====
     // 隧道播完是纯黑屏 → 用户下滑才逐渐浮现星空与地球（全滚轮驱动，停手冻结）；点击 / Esc 返回开屏页。
