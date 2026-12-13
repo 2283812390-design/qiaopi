@@ -1651,6 +1651,12 @@ body:not(.photo-wall-active) #wt-crisp-title{display:none!important;}
     .corridor-caption{position:absolute;top:calc(100% + 13px);width:100%;text-align:center;color:#f1dfc7;
       font:24px/1.3 var(--f-serif,serif);letter-spacing:.07em;text-shadow:0 2px 6px #1a120c;
       white-space:nowrap;pointer-events:none;backface-visibility:hidden}
+    /* 窄高视口（横屏手机/小高度窗口）：24px 固定字号会让相邻卡片图注互相压叠 →
+       按视口高度收缩到 12px，并去掉 nowrap 让超长名称换行，杜绝标签糊成一团。 */
+    @media (max-height:560px){
+      .corridor-caption{ top:calc(100% + 6px); font-size:12px; letter-spacing:.02em;
+        white-space:normal; line-height:1.2; max-width:150%; left:-25%; }
+    }
     .corridor-hint{color:#f1dfc7;
       font-size:12px;line-height:1.5;letter-spacing:.08em;text-shadow:0 2px 8px #20140c;pointer-events:none}
     .corridor-hint-touch{display:none}
