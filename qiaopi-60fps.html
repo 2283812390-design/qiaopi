@@ -5333,6 +5333,42 @@ body:not(.photo-wall-active) #wt-crisp-title{display:none!important;}
       }
     });
     window.__tunnelInfo = function(){ return { dur: TUNNEL_DUR, fly: TUNNEL_FLY, x: TUNNEL_WARP_X, flyDelay: FLY_DELAY }; };
+
+    // ⭐ 2026-12-13：历史卡片段「手指往回划 → 退回开屏页」根治。
+    //   实机复现（390×844 CDP 探针）：卡片展开到底后手指下划，scrollY 5469→613→0，
+    //   explode 1→0，visually 退回开屏；而 returnHome()/rewind 均未被调用（RH=[]）。
+    //   根因：照片墙的 wheel/touch 捕获监听在卡片段因 `!__photoWallActive` 直接 return，
+    //   回退方向的手势没有 JS 拦，落回浏览器原生 document 滚动 → 一路倒回顶部。
+    //   用户要求：这一段只能点 #history-mission-start 按钮进入下一段，手势不得回退。
+    //   修法：卡片段（explode≥0.92）单独在捕获阶段拦「回退方向」手势（手指下划 / 滚轮上滚），
+    //   仅锁回退、不锁前进（前进本就贴底），且不碰 rewind / journey / space / 弹窗 / 按钮 UI。
+    (function lockHistoryCardScroll(){
+      function blocked(){
+        if(window.__spaceActive || window.__rewindActive || window.__wallRewindDrive || window.__rwLoaderActive) return false;
+        if(document.body.classList.contains('rewinding') || document.body.classList.contains('journey-active')) return false;
+        if(window.__modalIsOpen && window.__modalIsOpen()) return false;
+        if(!window.__qiaopi || !window.__qiaopi.explode) return false;
+        return window.__qiaopi.explode() >= 0.92;   // 卡片行已展开 = 历史卡片段
+      }
+      function onUI(t){ return !!(t && t.closest && t.closest('#history-mission-start, #card-modal, #hud, button, a, select')); }
+      window.addEventListener('wheel', function(e){
+        if(!blocked() || onUI(e.target)) return;
+        var dy = e.deltaY * (e.deltaMode === 1 ? 16 : (e.deltaMode === 2 ? innerHeight : 1));
+        if(dy < 0){ e.preventDefault(); e.stopPropagation(); }   // 上滚 = 页面回退，锁住
+      }, { passive:false, capture:true });
+      var lockY = null;
+      window.addEventListener('touchstart', function(e){
+        lockY = (e.touches.length === 1 && !onUI(e.target)) ? e.touches[0].clientY : null;
+      }, { passive:true, capture:true });
+      window.addEventListener('touchmove', function(e){
+        if(lockY === null || e.touches.length !== 1){ lockY = null; return; }
+        if(!blocked() || onUI(e.target)){ lockY = e.touches[0].clientY; return; }
+        var ny = e.touches[0].clientY, down = ny - lockY;   // >0 手指下划 = 页面回退
+        lockY = ny;
+        if(down > 0 && e.cancelable){ e.preventDefault(); e.stopPropagation(); }
+      }, { passive:false, capture:true });
+      window.addEventListener('touchend', function(){ lockY = null; }, { passive:true, capture:true });
+    })();
     // ===== 第二十一轮：宇宙段（时光倒流的尽头）=====
     // 隧道播完是纯黑屏 → 用户下滑才逐渐浮现星空与地球（全滚轮驱动，停手冻结）；点击 / Esc 返回开屏页。
     // ⭐ 七十四轮十：startSpace(initProg) 支持初始进度——已到过地图的回头客从倒流直跳地图态
@@ -5898,7 +5934,21 @@ body:not(.photo-wall-active) #wt-crisp-title{display:none!important;}
         // 再 lookAt 相机取回可读性（单独覆盖）。
         const cards = Array.isArray(envelopeParts.letter) ? envelopeParts.letter : [envelopeParts.letter];
         const cardCount = cards.length;
-        const cardScale = 0.88;   // 卡片比批封略小；轻微叠压出层次，又不遮住后一张的文字
+        // ⭐ 2026-12-13：历史卡片行「竖屏展不开」根治。
+        //   旧版行 x 是固定世界跨度 ±2.1（6 卡）+ 固定缩放 0.88；桌面相机 halfW≈4.1 装得下，
+        //   手机竖屏 halfW≈1.19 只能看到中间 2 张（实测 390×844 下 sx=-165…527，两端飞出屏外）。
+        //   现将「行跨度 + 卡片缩放」统一乘一个按相机可见半宽算出的行适配系数 rowFit：
+        //     DESIGN_HALF = 桌面设计基准半宽（最外卡中心 2.1 + 半卡宽≈0.42 + 余量≈0.03）
+        //     rowFit = clamp(halfW / DESIGN_HALF, 下限, 1)
+        //   桌面 halfW=4.11 → rowFit=1（零改动、无回归）；平板 768×1024 halfW=1.93 → 0.76；
+        //   手机竖屏 390×844 halfW=1.19 → 0.47，6 张连同缩放收进屏内、仍可点。
+        //   ⚠️ 行跨度用的 rowFit 与卡片缩放必须同源：window.__historyRowFit 供 dive 块的 _sibS 同步，
+        //      避免飞近归位后兄弟卡尺寸突变（原注释「改一处三处同步」的坑）。
+        const DESIGN_HALF = 2.55;
+        const _vh = visibleHalfWidth();
+        const rowFit = Math.max(0.42, Math.min(1, _vh / DESIGN_HALF));
+        window.__historyRowFit = rowFit;
+        const cardScale = 0.88 * rowFit;   // 卡片比批封略小 + 视口自适应；轻微叠压出层次，不遮后一张文字
         // 卡片铺满正/背之间的 86%：书挡受 envelope 缩放（≈0.92）影响世界偏移更小，
         // fill 必须留出足够余量，让最近的卡片不被批封正面的剪影整个吞掉
         const CARD_FILL = 0.78;   // 2026-09-11: 0.86→0.78 — 0.86 时 01/06 卡与封面/背面的屏幕错位
@@ -5974,7 +6024,7 @@ body:not(.photo-wall-active) #wt-crisp-title{display:none!important;}
             const _rowV = window.__rowLayout.v, _rowQ = window.__rowLayout.q;
             const rowBlend = clamp01((e - FLY_OFF_START) / (1 - FLY_OFF_START));
             if(rowBlend > 0.001){
-              _rowV.set(-2.1 + idx * 0.84, 0, 0.25 - idx * 0.1);          // 世界系目标位
+              _rowV.set((-2.1 + idx * 0.84) * rowFit, 0, 0.25 - idx * 0.1);   // 世界系目标位（行跨度随视口收拢）
               _rowV.sub(envelope.position).applyQuaternion(_rowQ.copy(envelope.quaternion).invert());
               if(envelope.scale.x) _rowV.divideScalar(envelope.scale.x);  // 世界 → envelope 局部
               const rb = rowBlend * rowBlend * (3 - 2 * rowBlend);        // smoothstep
@@ -6251,7 +6301,9 @@ body:not(.photo-wall-active) #wt-crisp-title{display:none!important;}
           //    与 L5335/L5390/L5557 三处口径一致，改一处必须三处同步。
           const _rbG = Math.max(0, Math.min(1, (pose.explode - 0.92) / 0.08));
           const _ttG = _rbG - 1;
-          const _sibS = 0.88 * (1 + 0.14 * (1 + 3 * _ttG * _ttG * _ttG + 2 * _ttG * _ttG));
+          // ⭐ 2026-12-13：与 pose 块 cardScale=0.88*rowFit 同源，飞近/归位后兄弟卡尺寸不跳变
+          const _rowFitDive = window.__historyRowFit || 1;
+          const _sibS = 0.88 * _rowFitDive * (1 + 0.14 * (1 + 3 * _ttG * _ttG * _ttG + 2 * _ttG * _ttG));
           for(let i = 0; i < _dc.length; i++){
             const c = _dc[i];
             if(!c || c === diveCard) continue;
