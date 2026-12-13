@@ -532,6 +532,11 @@
         musicTimer = 0;
         musicBus = null;
         musicVolume = 0;
+        // ⭐ 2026-12-13：历史段和弦乐跟随转场一起收掉并重置总线（旧 bus 连着将断开的 sceneBus）
+        clearInterval(histTimer);
+        histTimer = 0;
+        histBus = null;
+        histOn = null; histOpen = null;
         const now = ctx.currentTime;
         previous.gain.setValueAtTime(1, now);
         previous.gain.linearRampToValueAtTime(0, now + duration / 1000);
@@ -571,6 +576,44 @@
           musicTimer = 0;
         }
       }
+      // ⭐ 2026-12-13：侨批解体段和弦乐 —— 与照片墙「同一套」和弦 / 音色 / 节奏（用户要求）。
+      //   直接复用 wallChords 四组和弦与 note() 正弦长衰减参数（错位 .42s 起音、7.1s 尾、
+      //   attack 1.15/1.8），听感与照片墙完全一致；只换一条独立 bus，避免和照片墙
+      //   musicBus / musicTimer 互相踩状态。由主 tick 按 explode 进度开/关（见 60fps 的调用点）。
+      //   ⚠️ fadeScene 会重建 sceneBus 并 disconnect 旧总线：此处必须一并重置 histBus，
+      //      否则历史 bus 仍连着已断开的 sceneBus，之后永久无声。
+      var histBus = null, histTimer = 0, histChord = 0, histOn = null, histOpen = null, histDialogEl;
+      function playHistChord(){
+        if(!histBus) return;
+        var a = ok('histChord', 0); if(!a) return;      // ok() 内含静音/后台/影片播放门
+        var t = a.currentTime;
+        wallChords[histChord++ % wallChords.length].forEach(function(hz, index){
+          note(a, histBus, t + index * .42, hz, .026 / (index + 1), 7.1, index ? 1.15 : 1.8);
+        });
+      }
+      function historyMusicMix(on){
+        if(!ctx) return;
+        if(!histDialogEl) histDialogEl = document.getElementById('card-modal');
+        var open = !!(histDialogEl && histDialogEl.classList.contains('is-open'));
+        // 每帧都会被 tick 调用：开关与弹窗态都没变就直接返回，省掉后续调度开销
+        if(histOn === on && histOpen === open) return;
+        histOn = on; histOpen = open;
+        // 与照片墙同口径：常态 .75，详情窗打开时压到 .27
+        var target = on ? (open ? .27 : .75) : 0;
+        if(on && !histBus){
+          histBus = ctx.createGain();
+          histBus.gain.value = 0;
+          histBus.connect(sceneBus);
+        }
+        if(histBus) histBus.gain.setTargetAtTime(target, ctx.currentTime, .3);
+        if(on && !histTimer){
+          playHistChord();
+          histTimer = window.setInterval(playHistChord, 5300);
+        } else if(!on && histTimer){
+          clearInterval(histTimer);
+          histTimer = 0;
+        }
+      }
       if(document.getElementById('snd-toggle')){
         var musicObserver = new MutationObserver(syncWallMusic);
         musicObserver.observe(document.body, {attributes:true, attributeFilter:['class']});
@@ -581,7 +624,7 @@
       }
 
       window.__sfx = { paper: paper, seal: seal, whoosh: whoosh, tick: tick, inkStroke: inkStroke,
-        cardLift: cardLift, paperReturn: paperReturn, glide: glide, arrival: arrival, tunnelMix,tunnelStop,cloudMix,cloudStop,cloudTransition,envelopeMotion,
+        cardLift: cardLift, paperReturn: paperReturn, glide: glide, arrival: arrival, tunnelMix,tunnelStop,cloudMix,cloudStop,cloudTransition,envelopeMotion,historyMusicMix,
         writingMix, writingStop, coin:coin, deskPick:deskPick, deskDrop:deskDrop, deskCheck:deskCheck, seaMix:seaMix, seaStop:seaStop, landfall:landfall,
         prepareRoad:prepareRoad, roadRoll:roadRoll, roadStop:roadStop, hoof:hoof, bicycleBell:bicycleBell, horseNeigh:horseNeigh,
         trainRoll, roadDialogue, roadSpeechStop, creditsMix, creditsStop, fadeMedia, fadeScene, exhibitWind, boatBump:boatBump, boatBreak,
