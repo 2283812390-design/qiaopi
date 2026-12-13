@@ -375,14 +375,14 @@
       }
 
       var roadClips={}, wheel=null, quietRoad=REDUCED?.65:1, hoofSide=false;
-      let trainBeat=-1, roadVoice=null;
+      let trainBeat=-1, roadVoice=null, creditsTrack=null;
       var roadBase=new URL('sounds/delivery/',document.currentScript.src);
       function prepareRoad(){
         var a=ac();
         if(!a) return;
-        for(const name of ['cart','bike','hoof','hoof-soft','bell','neigh']){
+        for(const name of ['cart','bike','hoof','hoof-soft','bell','neigh','credits']){
           if(roadClips[name]) continue;
-          roadClips[name]=fetch(new URL(name+'.ogg',roadBase))
+          roadClips[name]=fetch(new URL(name+(name==='credits'?'.mp3':'.ogg'),roadBase))
             .then(response=>{
               if(!response.ok) throw new Error(response.status);
               return response.arrayBuffer();
@@ -392,7 +392,7 @@
             .catch(()=>{delete roadClips[name];});
         }
       }
-      function roadSample(a,name,gain,loop=false,rate=1){
+      function roadSample(a,name,gain,loop=false,rate=1,offset=0){
         const buffer=roadClips[name];
         if(!(buffer instanceof AudioBuffer)) return null;
         const source=a.createBufferSource(), level=a.createGain();
@@ -402,8 +402,21 @@
         source.playbackRate.value=rate;
         source.connect(level).connect(sceneBus);
         source.onended=()=>{source.disconnect();level.disconnect();};
-        source.start();
+        source.start(0,offset);
         return {source,level};
+      }
+      function creditsMix(offset){
+        const buffer=roadClips.credits;
+        if(creditsTrack || !(buffer instanceof AudioBuffer) || offset>=buffer.duration) return;
+        const a=ok('credits',0);
+        if(a) creditsTrack=roadSample(a,'credits',.79,false,1,offset);
+      }
+      function creditsStop(fadeMs=0){
+        if(!creditsTrack) return;
+        const now=ctx.currentTime;
+        const secs=rampOut(creditsTrack.level.gain,now,fadeMs,0);
+        creditsTrack.source.stop(now+(ctx.state==='running'?secs+.03:0));
+        creditsTrack=null;
       }
       function roadRoll(bicycle,pace){
         var a=ok('roadRoll',0);
@@ -454,7 +467,7 @@
           deskGesture(()=>brush('roadDialogue',55,.085,420,690,310,.052,.20));
           return;
         }
-        roadVoice=new Audio(new URL('voice/'+id+'-'+index+'.ogg?v=2',roadBase));
+        roadVoice=new Audio(new URL('voice/'+id+'-'+index+'.ogg?v=3',roadBase));
         roadVoice.volume=.88;
         roadVoice.play().catch(()=>{});
       }
@@ -532,6 +545,7 @@
         seaStop(duration);
         roadStop(duration);
         roadSpeechStop(duration);
+        creditsStop(duration);
       }
       function syncWallMusic(){
         if(!ctx || !document.body) return;
@@ -570,7 +584,7 @@
         cardLift: cardLift, paperReturn: paperReturn, glide: glide, arrival: arrival, tunnelMix,tunnelStop,cloudMix,cloudStop,cloudTransition,envelopeMotion,
         writingMix, writingStop, coin:coin, deskPick:deskPick, deskDrop:deskDrop, deskCheck:deskCheck, seaMix:seaMix, seaStop:seaStop, landfall:landfall,
         prepareRoad:prepareRoad, roadRoll:roadRoll, roadStop:roadStop, hoof:hoof, bicycleBell:bicycleBell, horseNeigh:horseNeigh,
-        trainRoll, roadDialogue, roadSpeechStop, fadeMedia, fadeScene, exhibitWind, boatBump:boatBump, boatBreak,
+        trainRoll, roadDialogue, roadSpeechStop, creditsMix, creditsStop, fadeMedia, fadeScene, exhibitWind, boatBump:boatBump, boatBreak,
         ready: function(){
           if(window.__isMuted && window.__isMuted()) return;
           var a=ac();

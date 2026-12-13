@@ -4,6 +4,12 @@
   font-weight:400;
   font-display:swap;
 }
+@font-face {
+  font-family:"Qiaopi Dialogue";
+  src:url("vendor/qiaopi-dialogue.woff2") format("woff2");
+  font-weight:400;
+  font-display:swap;
+}
 #jpDelivery {
   position:fixed;
   inset:0;
@@ -94,6 +100,7 @@
 }
 .jp-delivery-road {
   background:#8a7e5e; isolation:isolate;
+  --station-width:min(66vw,1100px);
   --bike-width:clamp(155px,25vw,410px);
   --bike-height:min(34vh,320px);
   --bike-visual-height:min(var(--bike-height),calc(var(--bike-width)*500/585));
@@ -116,7 +123,7 @@
   translate:-50% -100%; box-sizing:border-box; width:max-content; max-width:min(310px,68vw);
   margin:0; padding:10px 13px; border:1px solid #a68d6f; border-radius:7px;
   background:#fff4df; color:#382b20; box-shadow:0 4px 13px #221b1770;
-  font:400 clamp(15px,1.4vw,19px)/1.5 "Qiaopi WenKai","Microsoft YaHei",sans-serif;
+  font:400 clamp(15px,1.4vw,19px)/1.5 "Qiaopi Dialogue","Qiaopi WenKai","Microsoft YaHei",sans-serif;
   pointer-events:none;
 }
 .jp-road-bubble[data-speaker="family"] {background:#f6ead4;}
@@ -138,18 +145,33 @@
 }
 .jp-delivery-landscape > img + img {mask-image:linear-gradient(90deg,transparent,black 15%);}
 .jp-road-tracks {
-  position:absolute; left:var(--track-left,-10%); width:110%; bottom:calc(var(--road-foot,15%) - 14px);
+  position:absolute; left:calc(var(--station-x,140%) + var(--station-width) / 2);
+  width:600%; translate:-100% 0; bottom:calc(var(--road-foot,15%) - 14px);
   height:28px; pointer-events:none;
   background:
     linear-gradient(#5b5350,#a49a81 32%,#423b33 45%) 0 58% / 100% 5px no-repeat,
     linear-gradient(#5e5650,#ada18c 35%,#494238 49%) 0 89% / 100% 6px no-repeat,
     repeating-linear-gradient(119deg,#544334 0 14px, #77614a 14px 17px, transparent 17px 38px)
-      var(--track-shift,0px) bottom / 150% 22px no-repeat;
+      0 bottom / 100% 22px no-repeat;
   filter:drop-shadow(0 3px 3px #2b201b79);
+}
+.jp-rail-stop {
+  position:absolute; right:0; bottom:0; width:clamp(38px,5vw,65px); height:36px;
+  background:
+    linear-gradient(#897256,#48372a) right bottom 3px / 100% 7px no-repeat,
+    linear-gradient(132deg,transparent 38%,#5b4e40 39% 55%,transparent 56%) left 2px bottom 7px / 75% 23px no-repeat,
+    linear-gradient(49deg,transparent 38%,#3c352e 39% 53%,transparent 54%) right 2px bottom 7px / 65% 23px no-repeat;
+}
+.jp-rail-stop::before {
+  content:""; position:absolute; inset:2px 0 auto 10%; height:11px;
+  border:1px solid #4c3428; border-radius:2px;
+  background:
+    radial-gradient(circle,#ddc2a3 0 1px,#513a2e 1.5px 2.5px,transparent 3px) 0 50% / 50% 100% repeat-x,
+    linear-gradient(#bd8360,#8e5039 62%,#603b2d);
 }
 .jp-rail-station {
   position:absolute; left:var(--station-x,140%); bottom:calc(var(--road-foot,15%) + 20px);
-  width:min(66vw,1100px); margin:0; translate:-50% 0;
+  width:var(--station-width); margin:0; translate:-50% 0;
   filter:drop-shadow(0 6px 5px #2b201b66);
   pointer-events:none;
 }
@@ -453,10 +475,10 @@
   @keyframes jpDeliveryEnd {from{opacity:0;}to{opacity:1;}}
 }
 @media(max-aspect-ratio:3/4) {
-  .jp-delivery-road {--bike-width:29vw; --bike-height:22vh; --home-gutter:-5vw;}
+  .jp-delivery-road {--bike-width:29vw; --bike-height:22vh; --home-gutter:-5vw; --station-width:92vw;}
   .jp-delivery-rider[data-asset="cart"] {width:74vw; height:25vh;}
   :is(.jp-delivery-rider,.jp-parked-train)[data-asset="train"] {width:82vw; height:24vh;}
-  .jp-rail-station {width:92vw; bottom:calc(var(--road-foot,15%) + 16px);}
+  .jp-rail-station {bottom:calc(var(--road-foot,15%) + 16px);}
   .jp-delivery-relay {width:118vw; max-height:69%;}
   .jp-delivery-home-front {max-width:58vw; max-height:55vw;}
   .jp-road-transfer {left:50%; top:56%;}

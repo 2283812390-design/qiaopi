@@ -6,4 +6,6 @@
 - [自行车后轮](https://bigsoundbank.com/roue-arriere-de-velo-s0140.html)
 - [自行车铃](https://bigsoundbank.com/bell-bike-3-s1042.html)
 
-`voice/` 的门口对白使用微软普通话神经网络音色合成，根据角色分别选用男声和女声，经响度统一后编码为 Opus。火车轮轨声和落笔声由 Web Audio 合成。
+`voice/` 的送批人台词采用用户提供的录音作为音色参考，在本机使用 ZipVoice 合成。家属台词采用微软普通话神经网络音色。对白经过响度统一，编码为 Opus。火车轮轨声和落笔声由 Web Audio 合成。
+
+`credits.mp3` 是为展览结尾科普卡片制作的原创纯音乐。

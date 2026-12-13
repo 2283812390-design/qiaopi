@@ -330,6 +330,7 @@ const qiaopiDelivery = (() => {
       }
     }
     window.__sfx?.prepareRoad?.();
+    document.fonts.load('16px "Qiaopi Dialogue"').catch(()=>{});
     roadRig.prepare(year>=1930);
     if(year>=1930 && !stationImage.hasAttribute('src')) stationImage.src='images/delivery/railway-station.webp';
     preloadRoadPanels(4);
@@ -393,6 +394,7 @@ const qiaopiDelivery = (() => {
       if(onRoad) window.__sfx?.landfall?.();
     }
     if(roadPlan[phase]) window.__sfx?.roadStop?.(480);
+    if(phase==='credits') window.__sfx?.creditsStop?.(180);
     phase=scene;
     stick.setAttribute('aria-label',onRoad?'左右方向摇杆':'四向航行摇杆');
     if(!onRoad) roadTransfer=null;
@@ -428,7 +430,7 @@ const qiaopiDelivery = (() => {
     seaMission.hidden=scene!=='sea';
     if(scene!=='sea') wreck.hidden=true;
     weatherLabel.hidden=scene!=='sea';
-    sound.hidden=!driving;
+    sound.hidden=!(driving || scene==='credits');
     pause.hidden=driving;
     driveButtons.filter(button=>button.dataset.drive==='w'||button.dataset.drive==='s')
       .forEach(button=>{button.hidden=scene!=='sea';});
@@ -460,6 +462,7 @@ const qiaopiDelivery = (() => {
     if(elapsed>=creditAt){
       goTo('credits');
       const time=elapsed-creditAt;
+      if(!paused) window.__sfx?.creditsMix?.(time/1000);
       const index=Math.floor(time/card);
       if(caption.textContent!==texts[index]){
         caption.textContent=texts[index];
@@ -602,12 +605,7 @@ const qiaopiDelivery = (() => {
       });
       road.style.setProperty('--actor-x',(actorX*100)+'%');
       if(!relay.hidden) road.style.setProperty('--relay-x',(officeX*100)+'%');
-      if(!station.hidden) station.style.setProperty('--station-x',(stationX*100)+'%');
-      if(!tracks.hidden){
-        const trackLeft=departing?-.1-(roadCamera-roadTransfer.camera):-.1;
-        road.style.setProperty('--track-left',(trackLeft*100)+'%');
-        road.style.setProperty('--track-shift',(-roadCamera*stageWidth%38)+'px');
-      }
+      if(!station.hidden) road.style.setProperty('--station-x',(stationX*100)+'%');
 
       preloadRoadPanels(Math.ceil(roadCamera/1.107)+4);
       landscape.style.setProperty('--road-pan',(-roadCamera*stageWidth)+'px');
@@ -794,6 +792,7 @@ const qiaopiDelivery = (() => {
     // 关闭/退出部件：语音与海声渐隐后再停。
     window.__sfx?.roadSpeechStop?.(480);
     window.__sfx?.seaStop?.(480);
+    window.__sfx?.creditsStop?.(160);
     seaAudioStep=-1;
     if(frameId) cancelAnimationFrame(frameId);
     if(seaCoverId) cancelAnimationFrame(seaCoverId);
@@ -850,6 +849,7 @@ const qiaopiDelivery = (() => {
     clearInput();
     seaAudioStep=-1;
     if(document.hidden){
+      window.__sfx?.creditsStop?.();
       window.__sfx?.seaStop?.();
       window.__sfx?.roadSpeechStop?.();
     }
@@ -862,6 +862,7 @@ const qiaopiDelivery = (() => {
     sound.setAttribute('aria-pressed',String(!muted));
     seaAudioStep=-1;
     if(muted){
+      window.__sfx?.creditsStop?.();
       window.__sfx?.roadStop?.();
       window.__sfx?.roadSpeechStop?.();
       window.__sfx?.seaStop?.();
