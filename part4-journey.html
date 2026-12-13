@@ -1969,7 +1969,7 @@ button:focus-visible,a:focus-visible,[tabindex]:focus-visible{outline:2px solid 
     function primeFilm(story){
       if(filmSource === story.src) return;
       filmSource = story.src;
-      film.src = story.src;
+      film.src = story.src + '?v=1080p';
       filmLayer.querySelector('.jp-film-context').textContent = selYear + ' 年 · ' + story.location;
       filmLayer.querySelector('.jp-film-title').textContent = story.title;
       updateFilmControls();
