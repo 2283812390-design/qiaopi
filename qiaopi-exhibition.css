@@ -861,14 +861,16 @@ html[data-opening-reveal="clouds"]::after {background:#eef1f4;}
   #card-modal.is-history .cm-box, #card-modal.is-history.is-open .cm-box {transform:none; transition:none;}
 }
 
+/* The transparent WebGL canvas sits in front of the heading so cards can cover it as they fly in. */
 #history-stage-heading {
-  position:fixed; inset-inline:16px; top:69vh; z-index:95;
+  position:fixed; inset:0; z-index:0; padding:clamp(12px,5vh,54px) 16px 0;
+  background:var(--envelope-backdrop);
   color:#f2e5cd; text-align:center; pointer-events:none; text-shadow:0 2px 14px #000c;
 }
-body.history-mission-in #history-stage-heading {top:clamp(64px,17vh,175px);}
+body:has(#history-stage-heading:not([hidden])) #canvas {background:none;}
 body:is(.photo-wall-active,.fx-hush,.part4-embedded) #history-stage-heading {display:none;}
-@media (prefers-reduced-motion:no-preference) {
-  #history-stage-heading {transition:top .24s ease;}
+@media (max-aspect-ratio:4/5) {
+  #history-stage-heading {padding-top:17vh;}
 }
 
 #history-mission {
@@ -879,8 +881,10 @@ body:is(.photo-wall-active,.fx-hush,.part4-embedded) #history-stage-heading {dis
 #history-mission > div {max-width:min(46rem,calc(100vw - 32px));}
 #history-stage-heading h2,
 #history-mission h2 {margin:0 0 .35em; font:400 clamp(29px,4.2vw,52px)/1.25 var(--f-hand); letter-spacing:.08em;}
+#history-stage-heading h2 {margin-bottom:.16em; font-size:clamp(22px,min(7.5vw,6.4vh),52px);}
 #history-stage-heading p,
 #history-mission p {margin:0 0 1.4em; font:16px/1.85 var(--ex-ui); text-wrap:pretty;}
+#history-stage-heading p {margin:0; line-height:1.5;}
 #history-mission button {
   pointer-events:auto; min-height:44px; padding:4px 16px;
   color:#f4dbc0; font:inherit; background:transparent; border:1px solid #ba8870; cursor:pointer;

@@ -67,6 +67,7 @@
     :root{
       --bg:#0a0a0a;
       --bg-grad:#141414;
+      --envelope-backdrop:radial-gradient(circle at 50% 40%, #161616 0%, var(--bg-grad) 60%, #020202 100%);
       --ink:#f2f2f2;
       --muted:#b8b8b8;
       --gold:#c9b48f;
@@ -127,7 +128,7 @@
     /* Round 6：画布透明(alpha:true)，透明 3D 区域透出本元素的径向渐变背景；
        此处渐变与 body/html 完全一致（radial-gradient(circle at 50% 40%, #161616, var(--bg-grad) 60%, #020202)），
        故第三部分背景与第二部分(#pifen 透出的同款渐变)像素级一致，且不经 ACES 色调映射。 */
-    background:radial-gradient(circle at 50% 40%, #161616 0%, var(--bg-grad) 60%, #020202 100%);
+    background:var(--envelope-backdrop);
     transition:opacity .6s ease;
   }
   /* 照片墙激活期间隐藏底层 3D 侨批画布，避免进入时白色信封背景闪现；
@@ -236,6 +237,7 @@
                         第 0 颗激活时其他全部点不了（elementFromPoint 实测全中 section）。110
                         仍低于 dive veil 560 / card-modal 600 / space 900，不碰弹窗层序。 */
       display:flex; flex-direction:column; gap:14px;
+      user-select:none; caret-color:transparent; -webkit-tap-highlight-color:transparent;
       /* ⭐一一六轮十三（用户：这五个点只在「侨批下滑解体」段出现）：默认整组隐藏
          （opacity:0 + pointer-events:none），只有 updateNavDotsVisibility() 判定
          视口中线落在批封 sections 区间内才挂 .journey-on 淡入——开屏 loader、
@@ -245,7 +247,7 @@
     }
     .nav-dots.journey-on{ opacity:1; pointer-events:auto; }
     .nav-dot{
-      width:8px; height:8px; border-radius:50%;
+      width:8px; height:8px; border:0; border-radius:50%;
       position:relative;
       /* ⭐一一五轮十一（用户：圆点全部露出来，非当前阶段暗灰色）：
          旧值 rgba(0,0,0,.12) 在黑底阶段完全隐形 ⇒ 屏上只剩一颗白点。
@@ -1620,7 +1622,7 @@ body.part4-embedded{overflow:hidden!important;}
 .photo img{image-rendering:auto;}
 body:not(.photo-wall-active) #wt-crisp-title{display:none!important;}
 </style>
-  <link rel="stylesheet" href="qiaopi-exhibition.css?v=mobile-layout">
+  <link rel="stylesheet" href="qiaopi-exhibition.css?v=history-heading">
   <style>
     :is(#wall-corridor-plate,#wall-corridor){position:absolute;inset:0;width:100%;height:100%;pointer-events:none;opacity:0;z-index:0}
     #gallery:not(.corridor-layout) :is(#wall-corridor-plate,#wall-corridor,.corridor-hint){display:none}
@@ -1706,7 +1708,7 @@ body:not(.photo-wall-active) #wt-crisp-title{display:none!important;}
   <!-- ⭐一一六轮十八（用户：英文部分提示词、标题都删除）：Scroll to explore 已删
        （元素保留：JS 5951 仍引用 scrollHint 切换 hidden，空元素不可见） -->
   <div class="scroll-hint" id="scrollHint"></div>
-  <nav class="nav-dots" id="navDots" aria-label="Sections"></nav>
+  <nav class="nav-dots" id="navDots" aria-label="侨批展览进度" inert></nav>
 
   <main class="scroll-track" id="scrollTrack">
 <!-- ============ 第二部分：批封介绍（移植自 index.html · 位于侨批展示墙之后、下滑动态侨批之前） ============ -->
@@ -3138,6 +3140,11 @@ body:not(.photo-wall-active) #wt-crisp-title{display:none!important;}
                                 // lookAt、抽前跳出（探针 6.35-6.95 截图）。真实 mousemove 后才解锁 hover。
     // 卡片悬浮交互
     const cardRaycaster = new THREE.Raycaster();
+    const cardClickPointer = new THREE.Vector2();
+    function stageCardAt(position, cards){
+      cardRaycaster.setFromCamera(position, camera);
+      return cardRaycaster.intersectObjects(cards, false)[0]?.object || null;
+    }
     let hoveredCard = null;      // 当前悬停的卡片mesh
     let stageCardsReady = false; // 第十五轮 C：6 张阶段卡处于可点状态（解体 e>0.5 且卡在）——点击 → 详情窗
     // ⭐ 第七十一轮：阶段卡点击已降级为可选收集品（原「集齐三张才许倒流」的门禁已拆）
@@ -4146,7 +4153,7 @@ body:not(.photo-wall-active) #wt-crisp-title{display:none!important;}
     // ⭐一五二轮（用户：第 4 点点击后画面=单卡翻回微侧段，银信合一文字在其旁）：第 4 值 5→4——
     //   sec5 整屏 top（p=5/7）已落解体段（p3>0.74）；sec4 top（p=4/7 → p3≈0.61 → rp≈0.90）
     //   正是⑤「翻回正面微侧」段=单卡居中画面，active 判定（curDot=≤idx 的最大值）随之自洽。
-    const DOT_SECTIONS = [0, 2, 3, 4, 6];   // sections 数组下标：0 批封 / 2 红笺墨字 / 3 批局印戳 / 4 银信合一(翻回微侧段) / 6 解体段
+    const DOT_SECTIONS = [[0, '侨批封面'], [2, '红笺墨字'], [3, '批局印戳'], [4, '银信合一'], [6, '侨批解体']];   // sections 数组下标：0 批封 / 2 红笺墨字 / 3 批局印戳 / 4 银信合一(翻回微侧段) / 6 解体段
     let __prevDot = null;   // ⭐一四八轮：上一帧激活的 section（换颗沿检测，驱动 dot-arrive 进场动画）
     // ⭐⭐一五零轮（用户："还是五个点没有六个点，我不是说了要加点吗"）：r148/r149 都误读了
     //   spec——原话「右边的点下面出现一个同样的点」字面 = 到底时列末**新增第 6 颗点**，
@@ -4155,7 +4162,9 @@ body:not(.photo-wall-active) #wt-crisp-title{display:none!important;}
     //   （倒流中先果断取消倒流，同其它点的跳转语义）。
     function appendExtraDot(){
       if(document.getElementById('navDotExtra')) return;
-      var d = document.createElement('div');
+      const d = document.createElement('button');
+      d.type = 'button';
+      d.setAttribute('aria-label', '历史卡片');
       d.className = 'nav-dot dot-arrive';
       d.id = 'navDotExtra';
       d.addEventListener('click', function(){
@@ -4171,8 +4180,10 @@ body:not(.photo-wall-active) #wt-crisp-title{display:none!important;}
     }
     function buildDots(){
       navDots.innerHTML = '';
-      DOT_SECTIONS.forEach(function(si, k){
-        const d = document.createElement('div');
+      DOT_SECTIONS.forEach(function([si, label], k){
+        const d = document.createElement('button');
+        d.type = 'button';
+        d.setAttribute('aria-label', label);
         d.className = 'nav-dot' + (k === 0 ? ' active' : '');
         d.dataset.section = si;
         d.addEventListener('click', function(){
@@ -4207,6 +4218,7 @@ body:not(.photo-wall-active) #wt-crisp-title{display:none!important;}
         && !document.getElementById('tunnel-canvas')
         && !document.getElementById('space-canvas');
       navDots.classList.toggle('journey-on', inJourney);
+      if(navDots.inert === inJourney) navDots.inert = !inJourney;
     }
     window.addEventListener('scroll', updateNavDotsVisibility, { passive: true });
     window.addEventListener('resize', updateNavDotsVisibility);
@@ -4373,8 +4385,8 @@ body:not(.photo-wall-active) #wt-crisp-title{display:none!important;}
       updateNavDotsVisibility();
       const pSection = scrollCurrent * sectionCount;
       const idx = Math.min(sectionCount - 1, Math.floor(pSection));
-      let curDot = DOT_SECTIONS[0];
-      for(let k = 0; k < DOT_SECTIONS.length; k++){ if(DOT_SECTIONS[k] <= idx) curDot = DOT_SECTIONS[k]; }
+      let curDot = DOT_SECTIONS[0][0];
+      for(const [section] of DOT_SECTIONS){ if(section <= idx) curDot = section; }
       // ⭐一四八轮：active 换颗（非首帧）→ 新亮的点播 .dot-arrive 进场（滑入+模糊+缩放回弹）。
       //   toggle 每帧幂等跑，进场只在换颗沿触发一次；判据用 dataset 匹配（此刻 .active 还没
       //   挂上——toggle 在本段之后，r148_d 探针实锤用 contains('active') 会永远落空）。
@@ -5507,7 +5519,7 @@ body:not(.photo-wall-active) #wt-crisp-title{display:none!important;}
     // （第十五轮 C 的「点击直接进隧道」取消：隧道只由倒流链 finishRewind 接续进入。）
     // ⚠️ 监听必须挂 window：Part 3 期间 scroll-track(z-100) 盖在 canvas(z-1) 上，
     // click 的 target 是透明 section，挂 #canvas 上永远收不到。
-    // 悬停门控（stageCardsReady + hoveredCard）已保证指针在阶段卡上；UI 元素排除。
+    // 卡片展开后按点击坐标拾取，触屏点击不依赖悬停。
     window.addEventListener('click', function(e){
       if(window.__fxPause || window.__spaceActive) return;
       // ⭐ 第四部分激活期间点击全归 journey（timeline 是 div，不在下方 UI 排除名单内，
@@ -5519,11 +5531,13 @@ body:not(.photo-wall-active) #wt-crisp-title{display:none!important;}
       //   旧口径「点卡 = 撤销倒流意图」作废。
       if(rewindDrive) return;
       // ⭐ 七十五轮：兜底门——悬停态本身已随 STAGE_READY_E 收紧，这里再按解体进度
-      //   硬拦一次（hoveredCard/stageCardsReady 万一有陈旧残留也开不了弹窗）。
+      //   硬拦一次（stageCardsReady 万一有陈旧残留也开不了弹窗）。
       if(getPose(scrollCurrent).explode < STAGE_READY_E) return;
-      if(!stageCardsReady || !hoveredCard) return;      // 必须悬停在阶段卡上（悬停=可点）
+      if(!stageCardsReady || diveCard || !e.detail) return;
       if(e.target && e.target.closest && e.target.closest('.panel, #pifenExit, .pifen-controls, #pifenInfo, #card-modal, a, button')) return;
-      const stage = hoveredCard.userData.stage;
+      cardClickPointer.set(e.clientX / innerWidth * 2 - 1, 1 - e.clientY / innerHeight * 2);
+      const card = stageCardAt(cardClickPointer, envelopeParts.letter);
+      const stage = card?.userData.stage;
       if(!stage) return;
       stageClickedSet.add(stage.num);
       updateStageCount();
@@ -5532,7 +5546,6 @@ body:not(.photo-wall-active) #wt-crisp-title{display:none!important;}
       //   点击 → 卡片飞近镜头（0.62s）→ 黑场 → 弹窗出现；
       //   叉掉 → 黑幕保持 → 卡片黑幕下飞回一排中的原位 → 黑幕掀开。
       //   hover 先掐掉（dive 期间弹簧/抽前不得碰这张卡），dive 完成回调里开窗。
-      const card = hoveredCard;
       hoveredCard = null;
       if(card.userData.hs === undefined){
         // 用户没 hover 过就点（极端）——补齐 dive 依赖的位姿备份
@@ -6168,12 +6181,7 @@ body:not(.photo-wall-active) #wt-crisp-title{display:none!important;}
           // 且必须 pointerEngaged：初始 pointer (0,0) 在屏幕中心，未动鼠标就 raycast
           // 会命中堆叠中心的卡片 → 卡片自己放大跳出（2026-09-11 穿模探针实锤）
           if(pointerMoved && pointerEngaged){
-            cardRaycaster.setFromCamera(pointer, camera);
-            const intersects = cardRaycaster.intersectObjects(cards, false);
-            const newHovered = intersects.length > 0 ? intersects[0].object : null;
-            if(newHovered !== hoveredCard){
-              hoveredCard = newHovered;
-            }
+            hoveredCard = stageCardAt(pointer, cards);
             pointerMoved = false;
           }
           // 悬浮朝向动效：待机 = 统一展示角（STAGE_IDLE_YAW，第二十五轮用户指定，
