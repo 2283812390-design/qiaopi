@@ -66,6 +66,7 @@ const qiaopiDelivery = (() => {
   const replay = dialog.querySelector('.jp-delivery-replay');
   const skip = dialog.querySelector('.jp-delivery-skip');
   const reduce = matchMedia('(prefers-reduced-motion: reduce)');
+  let mapReturnFade;
   const compactRoad = matchMedia('(max-aspect-ratio: 3/4)');
   // ⭐2026-12-10：进门黑场幕（压住海景首帧的初始化卡顿）——动态挂一个 div，避免改 HTML 结构
   const enterVeil = document.createElement('div');
@@ -422,7 +423,6 @@ const qiaopiDelivery = (() => {
     const epilogue=scene==='black'||scene==='credits'||scene==='end';
     heading.hidden=context.hidden=step.hidden=shade.hidden=subtitle.hidden=epilogue;
     controls.hidden=skip.disabled=scene==='end';
-    skip.textContent=scene==='credits'?'跳过科普 →':'跳过动画 →';
     const driving=scene==='sea'||onRoad;
     steer.hidden=mobile||!driving||Boolean(roadTransfer);
     touchControls.hidden=!mobile||!driving||Boolean(roadTransfer);
@@ -825,19 +825,38 @@ const qiaopiDelivery = (() => {
   }
   replay.addEventListener('click',restartDelivery);
   retrySea.addEventListener('click',restartDelivery);
-  for(const button of dialog.querySelectorAll('[data-delivery-close]')){
-    button.addEventListener('click',() => dialog.close());
-  }
-  dialog.addEventListener('close',() => {
-    if(dialog.open) return;
-    stop();
+  function closeDelivery(toMap=false){
+    if(!dialog.open) return;
     const exit=onClose;
     onClose=null;
-    exit?.();
-  });
+    if(!mapReturnFade) stop();
+    dialog.classList.remove('enter-cover');
+    dialog.close();
+    mapReturnFade?.cancel();
+    mapReturnFade=null;
+    dialog.inert=false;
+    if(toMap){
+      exit?.();
+      if(!reduce.matches) qiaopiOpeningHandoff.create('black',true).reveal();
+    }
+  }
+  function returnMap(){
+    if(!dialog.open || dialog.inert) return;
+    if(reduce.matches){ closeDelivery(true); return; }
+    const opacity=getComputedStyle(enterVeil).opacity;
+    dialog.inert=true;
+    window.__sfx?.roadStop?.(360);
+    stop();
+    const fade=enterVeil.animate([{opacity},{opacity:1}],{duration:360,easing:'ease-in',fill:'forwards'});
+    mapReturnFade=fade;
+    fade.onfinish=()=>{if(mapReturnFade===fade) closeDelivery(true);};
+  }
+  for(const button of dialog.querySelectorAll('[data-delivery-close]')){
+    button.addEventListener('click',returnMap);
+  }
   window.addEventListener('resize',() => {
     roadScale=0;
-    if(dialog.open && (paused || !bubble.hidden)){
+    if(dialog.open && !dialog.inert && (paused || !bubble.hidden)){
       paint();
       placeBubble();
     }
@@ -928,10 +947,12 @@ const qiaopiDelivery = (() => {
     if(!document.pointerLockElement) unlockedAt=performance.now();
   });
   dialog.addEventListener('cancel',e=>{
+    e.preventDefault();
     if(phase==='sea' && (document.pointerLockElement===seaCanvas || performance.now()-unlockedAt<260)){
-      e.preventDefault();
       releaseView();
+      return;
     }
+    returnMap();
   });
   transfer.addEventListener('click',()=>{
     if(transfer.hidden) return;
@@ -960,7 +981,7 @@ const qiaopiDelivery = (() => {
   });
   for(const event of ['keydown','keyup']) window.addEventListener(event,e => {
     const key=e.key.toLowerCase();
-    if(!dialog.open || (phase==='sea' && (landfallAt!==null || wreckTime!==null))) return;
+    if(!dialog.open || dialog.inert || (phase==='sea' && (landfallAt!==null || wreckTime!==null))) return;
     if(key==='enter' && event==='keydown' && !transfer.hidden){
       e.preventDefault();
       if(!e.repeat) transfer.click();
@@ -1089,14 +1110,7 @@ const qiaopiDelivery = (() => {
       heading.focus({preventScroll:true});
       run();
     },
-    close(){
-      if(dialog.open){
-        stop();
-        onClose=null;
-        dialog.classList.remove('enter-cover');
-        dialog.close();
-      }
-    }
+    close(){closeDelivery();}
   };
 
 })();

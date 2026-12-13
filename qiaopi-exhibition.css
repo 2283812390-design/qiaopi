@@ -40,13 +40,15 @@ body.jr-time-open .jp-atlas-pins {display:block;}
 #jrEraCol, #jrEraCol.tl-in, #jrEraCol.tl-out {
   position:absolute; top:50%; right:var(--ex-gutter); left:auto; bottom:auto;
   transform:translateY(-50%); width:min(478px, 44vw); height:auto;
-  max-height:calc(100dvh - 148px); overflow-y:auto; overscroll-behavior:contain;
-  box-sizing:border-box; display:block; padding:26px 29px 22px;
+  max-height:calc(100dvh - 148px); overflow:hidden;
+  box-sizing:border-box; display:grid; grid-template-columns:minmax(0,1fr);
+  grid-template-rows:minmax(0,1fr) auto; padding:26px 29px 22px;
   border:1px solid #aa9670a6; border-top:2px solid #8e382eb5;
   background:linear-gradient(155deg,#fbf5e7,#eee3cd);
   box-shadow:0 18px 52px #40321d22; color:var(--ex-ink);
 }
 #jrEraCol.tl-out {transform:translate(12px,-50%);}
+.jp-index-content {min-height:0; overflow-x:hidden; overflow-y:auto; overscroll-behavior:contain; scrollbar-width:thin;}
 .jp-index-header {display:flex; justify-content:space-between; gap:12px; align-items:end; padding-bottom:12px; border-bottom:1px solid var(--ex-rule);}
 .jp-index-header h1 {margin:0; font:600 clamp(29px,3.3vw,43px)/1.14 var(--ex-serif); letter-spacing:.025em;}
 .jp-index-dates {margin:0 0 2px; color:var(--ex-secondary); flex-shrink:0; font:13px/1.4 var(--ex-ui); font-variant-numeric:tabular-nums;}
@@ -79,8 +81,16 @@ body.jr-time-open .jp-atlas-pins {display:block;}
 .jp-index-item small {display:block; margin-top:4px; color:var(--ex-secondary); font:12px/1.25 var(--ex-ui);}
 .jp-index-arrow {font:20px/1 var(--ex-serif); color:var(--ex-seal);}
 .jp-index-item:focus-visible, .jp-atlas-button:focus-visible {outline:2px solid var(--ex-seal); outline-offset:2px;}
-.jp-index-footer {display:flex; justify-content:flex-end; align-items:center; gap:12px; margin-top:14px;}
-#jpRouteNote {margin-right:auto; color:var(--ex-secondary); font:12px/1.35 var(--ex-ui);}
+#jrTimeline:focus-visible,.jp-index-item:focus-visible {outline-offset:-2px;}
+.jp-index-item:last-child {border-bottom:0;}
+.jp-index-footer {
+  display:flex; justify-content:space-between; align-items:center; gap:12px;
+  padding-top:12px; border-top:1px solid var(--ex-rule);
+}
+.jp-index-help {min-width:0;}
+#jpIndexGuide {margin:0; color:var(--ex-ink); font:13px/1.45 var(--ex-ui);}
+#jpRouteNote {margin:3px 0 0; color:var(--ex-secondary); font:12px/1.35 var(--ex-ui);}
+#jpLocateStory {flex-shrink:0;}
 .jp-atlas-button {
   border:1px solid var(--ex-seal); background:var(--ex-seal); color:#faf1e1;
   min-height:44px; padding:8px 14px; font:600 14px/1.25 var(--ex-serif);
@@ -197,9 +207,13 @@ body:has(#jrFilm:not([hidden])) #journey-sound-toggle {visibility:hidden;}
   #jrFilm {grid-template-rows:auto auto auto; align-content:center; gap:12px;}
 }
 @media(max-height:600px) and (min-width:721px) {
-  #jrEraCol, #jrEraCol.tl-in, #jrEraCol.tl-out {max-height:calc(100dvh - 90px);}
+  #jrEraCol, #jrEraCol.tl-in, #jrEraCol.tl-out {max-height:calc(100dvh - 116px);}
   .jp-port-story {bottom:32px;}
   .jp-port-story img {max-height:94px;}
+}
+@media(max-height:480px) {
+  #jrEraCol, #jrEraCol.tl-in, #jrEraCol.tl-out {padding-block:10px;}
+  .jp-index-footer {padding-top:8px;}
 }
 @media(prefers-reduced-motion:reduce) {
   .jp-index-item,.jp-atlas-button {transition:none;}

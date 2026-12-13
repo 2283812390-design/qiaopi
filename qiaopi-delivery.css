@@ -514,7 +514,7 @@
   position:absolute; inset:0; z-index:60; background:#000; opacity:0;
   pointer-events:none; transition:opacity .26s ease;
 }
-.jp-delivery-enter.berthing {transition:none;}
+.jp-delivery-enter.berthing, #jpDelivery[inert] .jp-delivery-enter {transition:none;}
 #jpDelivery.enter-cover .jp-delivery-enter {opacity:1; transition:none;}
 
 /* The manual popover keeps the paper motion above the letter dialog. */

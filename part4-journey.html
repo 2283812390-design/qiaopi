@@ -702,6 +702,7 @@
   @keyframes filmPulse{50%{box-shadow:0 0 26px 9px #d7393966;}}
   @keyframes filmRing{to{transform:translate(-50%,-50%) scale(5.5);opacity:0;}}
   #jrFilm{position:fixed;inset:0;z-index:20000;}
+  #jrFilm::backdrop{background:transparent;}
   #jrFilm[hidden],#jrFilm [hidden],#jrMapBack[hidden],#jrMapCue[hidden]{display:none!important;}
   #jrFilm video{visibility:hidden;}
   #jrFilm.playing video{visibility:visible;}
@@ -709,7 +710,8 @@
   #jrFilm.film-fading::after{opacity:1;}
   /* ⭐2026-12-10：点「播放影片」后的黑场幕——先淡入压黑、静候约 1s 再起播，
      起来后（video 真正 playing）再淡出露出画面。淡入比淡出略慢，起手更有「沉下去」的呼吸感。 */
-  #jrFilm.film-curtain::after{opacity:1;transition:opacity .5s ease-in;}
+  #jrFilm.film-curtain::after{opacity:1;}
+  #jrFilm.film-curtain:not(.film-fading)::after{transition:none;}
   #jpLetterDesk.film-reveal[open]{animation:filmDeskReveal .54s ease-out both;}
   #jpLetterDesk.film-reveal[open]::backdrop{animation:filmBackdropReveal .54s ease-out both;}
   @keyframes filmDeskReveal{from{opacity:0;}to{opacity:1;}}
@@ -892,26 +894,31 @@ button:focus-visible,a:focus-visible,[tabindex]:focus-visible{outline:2px solid 
         <!-- 埠口由 JS 生成并定位到 canvas 地图坐标 -->
       <div class="jp-atlas-pins" id="jpAtlasPins"></div>
       <section class="jr-era-col" id="jrEraCol" aria-labelledby="jpIndexTitle" inert>
-        <header class="jp-index-header">
-          <h1 id="jpIndexTitle">影像故事</h1>
-          <p class="jp-index-dates">1885—1949</p>
-        </header>
-        <div class="jr-timeline" id="jrTimeline" tabindex="0" role="group" aria-label="选择年份">
-          <div class="jr-tl-track" id="jrTlTrack">
-            <div class="jr-tl-line"></div>
-            <div class="jr-tl-cursor" id="jrTlCursor"></div>
-            <!-- 四区间背景带 + 五处边界年份刻度由 JS 生成（1885–1949） -->
+        <div class="jp-index-content">
+          <header class="jp-index-header">
+            <h1 id="jpIndexTitle">影像故事</h1>
+            <p class="jp-index-dates">1885—1949</p>
+          </header>
+          <div class="jr-timeline" id="jrTimeline" tabindex="0" role="group" aria-label="选择年份">
+            <div class="jr-tl-track" id="jrTlTrack">
+              <div class="jr-tl-line"></div>
+              <div class="jr-tl-cursor" id="jrTlCursor"></div>
+              <!-- 四区间背景带 + 五处边界年份刻度由 JS 生成（1885–1949） -->
+            </div>
           </div>
+          <div class="jr-caption jr-cap-compact" id="jrCaption">
+            <div class="jr-cap-year" id="jrCapYear"></div>
+            <div class="jr-cap-text" id="jrCapText">拖动时间游标，或点选一个年份</div>
+            <div class="jr-cap-sub" id="jrCapSub"></div>
+          </div>
+          <div class="jp-film-index" id="jpFilmIndex" aria-label="选择一部影片"></div>
         </div>
-        <div class="jr-caption jr-cap-compact" id="jrCaption">
-          <div class="jr-cap-year" id="jrCapYear"></div>
-          <div class="jr-cap-text" id="jrCapText">拖动时间游标，或点选一个年份</div>
-          <div class="jr-cap-sub" id="jrCapSub"></div>
-        </div>
-        <div class="jp-film-index" id="jpFilmIndex" aria-label="选择一部影片"></div>
         <div class="jp-index-footer">
-          <span id="jpRouteNote" aria-live="polite" hidden></span>
-          <button id="jpLocateStory" class="jp-atlas-button" type="button" disabled>确认年份</button>
+          <div class="jp-index-help">
+            <p id="jpIndexGuide">选好后，点右侧按钮继续。</p>
+            <p id="jpRouteNote" aria-live="polite" hidden></p>
+          </div>
+          <button id="jpLocateStory" class="jp-atlas-button" type="button" aria-describedby="jpIndexGuide" disabled>确认年份</button>
         </div>
       </section>
       </div><!-- /jr-map-zone -->
@@ -1125,7 +1132,7 @@ button:focus-visible,a:focus-visible,[tabindex]:focus-visible{outline:2px solid 
         <h2 class="jp-delivery-name" tabindex="-1">寄送侨批</h2>
         <div class="jp-delivery-head-actions">
           <button class="jp-delivery-button jp-delivery-sound" type="button" aria-pressed="true">关闭声音</button>
-          <button class="jp-delivery-button jp-delivery-skip" type="button">跳过动画 →</button>
+          <button class="jp-delivery-button jp-delivery-skip" type="button">跳过</button>
           <button class="jp-delivery-button jp-delivery-close" type="button" data-delivery-close>返回地图</button>
         </div>
         <p class="jp-delivery-context"></p>
@@ -1954,7 +1961,7 @@ button:focus-visible,a:focus-visible,[tabindex]:focus-visible{outline:2px solid 
     }
     function exitFilmFullscreen(){
       setFilmFullscreen(false);
-      if(document.fullscreenElement === filmLayer) document.exitFullscreen().catch(function(){});
+      if(document.fullscreenElement === filmLayer) return document.exitFullscreen().catch(function(){});
     }
     filmFull.addEventListener('click', function(){
       if(filmLayer.classList.contains('film-fullscreen')) exitFilmFullscreen();
@@ -1984,21 +1991,22 @@ button:focus-visible,a:focus-visible,[tabindex]:focus-visible{outline:2px solid 
       body.classList.add('film-playing');
     }
 
-    function resetFilm(){
+    function resetFilm(audioFade=420){
       ++filmRun;
       if(filmLayer.hidden) return;
-      exitFilmFullscreen();
+      const fullscreenExit = exitFilmFullscreen();
       filmLayer.hidden = true;
       filmLayer.classList.remove('playing', 'film-fading', 'film-curtain');
       filmLayer.inert = false;
       journey.inert = false;
       // 点击转场退出影片：先把影片声音淡出，再暂停/归零。
       const stopFilm = () => { film.pause(); if(film.currentTime > 0) film.currentTime = 0; };
-      if(!film.paused && !film.muted && window.__sfx?.fadeMedia) window.__sfx.fadeMedia(film, 420, stopFilm);
+      if(audioFade && window.__sfx?.fadeMedia) window.__sfx.fadeMedia(film, audioFade, stopFilm);
       else stopFilm();
       body.classList.remove('film-playing');
       if(window.__resumeQiaopiFilm) window.__resumeQiaopiFilm();
       if(window.parent !== window) window.parent.postMessage({type:'qiaopi-film-state',playing:false}, '*');
+      return fullscreenExit;
     }
 
     function returnFilmMap(){
@@ -2006,13 +2014,21 @@ button:focus-visible,a:focus-visible,[tabindex]:focus-visible{outline:2px solid 
       const run = filmRun;
       const finish = () => {
         if(run !== filmRun) return;
-        resetFilm();
-        if(!portStory.hidden) portPlay.focus({preventScroll:true});
+        const fullscreenExit = resetFilm(0);
+        if(!reducedMotion) qiaopiOpeningHandoff.create('black',true).reveal();
+        const restoreFocus = () => {
+          if(filmLayer.hidden && !portStory.hidden) portPlay.focus({preventScroll:true});
+        };
+        if(fullscreenExit) fullscreenExit.then(restoreFocus);
+        else restoreFocus();
       };
-      if(film.paused || film.muted || !window.__sfx){ finish(); return; }
+      if(reducedMotion){ finish(); return; }
       filmLayer.inert = true;
       filmLayer.classList.add('film-fading');
-      window.__sfx.fadeMedia(film, 380, finish);
+      window.__sfx?.fadeMedia?.(film, 340, () => {
+        if(run === filmRun) film.pause();
+      });
+      setTimeout(finish, 380);
     }
 
     function retryFilm(){
@@ -2082,26 +2098,25 @@ button:focus-visible,a:focus-visible,[tabindex]:focus-visible{outline:2px solid 
     function startFilm(){
       if(!filmLayer.hidden) return;
       if(window.__sfx) window.__sfx.whoosh();
+      filmLayer.classList.add('film-curtain');
       filmLayer.hidden = false;
+      if(!reducedMotion){
+        filmLayer.animate([{opacity:0},{opacity:1}],{duration:340,easing:'ease-in-out'});
+      }
       journey.inert = true;
       filmPlay.hidden = true;
       filmStatus.textContent = '';
       filmClose.focus({preventScroll:true});
       updateFilmControls();
       suspendForFilm();
-      // ⭐2026-12-10（用户：点「播放影片」后黑场间隔太小，几乎直接开播）——
-      //   旧实现点完立刻 playFilm()，黑场只存在一瞬 ⇒ 观众感觉「点一下就跳进片子」。
-      //   现在先压一层黑幕（.film-curtain，0.5s 淡入）静候 CURTAIN_HOLD，
-      //   再开始播放；黑幕一直压到视频真正 'playing' 才撤（见下面的 playing 监听），
-      //   所以缓冲慢的设备也不会露出半黑的空帧。reduced-motion 下跳过等待。
+      // 保留开片前的黑场，等视频可播放时再揭开。
       var CURTAIN_HOLD = reducedMotion ? 0 : 1050;
       var run = filmRun;
-      filmLayer.classList.add('film-curtain');
       filmStatus.textContent = '影片即将开始…';
       setTimeout(function(){
-        if(run !== filmRun || filmLayer.hidden) return;
+        if(run !== filmRun || filmLayer.hidden || filmLayer.inert) return;
         filmStatus.textContent = '';
-        playFilm();   // 播放和全屏都在点击后启动，保留交互授权
+        playFilm();
       }, CURTAIN_HOLD);
       // 兜底：若浏览器拒绝自动播放/一直不触发 playing，黑幕也不能无限压着，
       // 4.5s 后强制掀开，把「重试」按钮交还给观众。
@@ -2335,8 +2350,8 @@ button:focus-visible,a:focus-visible,[tabindex]:focus-visible{outline:2px solid 
     //     倒流/太空段监听已有 __journeyLocked 让位门，放行不会被劫持。——
     function stageScrollable(t){
       if(t && t.closest && t.closest('#jpLetterDesk')) return true;
-      var el = t && t.closest ? t.closest('.jr-era-col, .jr-stage') : null;
-      return !!(el && (el.classList.contains('show') || el.classList.contains('tl-in')) && el.scrollHeight > el.clientHeight + 1);
+      var el = t && t.closest ? t.closest('.jp-index-content, .jr-stage') : null;
+      return !!(el && (el.classList.contains('show') || el.closest('#jrEraCol.tl-in')) && el.scrollHeight > el.clientHeight + 1);
     }
     window.addEventListener('wheel', function(e){
       if(!locked()) return;
