@@ -1,0 +1,3187 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<script>
+// Suspend background rendering only after the cloud transition, resume queued frames on return.
+(function(){
+ const nativeRAF=window.requestAnimationFrame.bind(window), nativeCancel=window.cancelAnimationFrame.bind(window), waiting=new Map();
+ window.requestAnimationFrame=function(callback){
+   var id=nativeRAF(function(time){ if(window.__qiaopiFilmPlaying) waiting.set(id,callback); else callback(time); }); return id;
+ };
+ window.cancelAnimationFrame=function(id){waiting.delete(id);nativeCancel(id);};
+ window.__resumeQiaopiFilm=function(){window.__qiaopiFilmPlaying=false;const jobs=Array.from(waiting.values());waiting.clear();jobs.forEach(function(cb){window.requestAnimationFrame(cb);});};
+})();
+</script>
+  <meta charset="UTF-8">
+  <script src="qiaopi-opening-handoff.js"></script>
+  <!-- GSAP 3.15.1: local files for offline use -->
+  <script src="vendor/gsap.min.js"></script>
+  <script src="vendor/ScrollTrigger.min.js"></script>
+  <script src="images/worldmap-asia-paths.js"></script>
+  <script src="qiaopi-atlas-routes.js"></script>
+  <script>gsap.registerPlugin(ScrollTrigger);</script>
+
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>侨批 · 银信 | 故事地图</title>
+  <style>
+    @font-face{
+      font-family:"QiaoPiHand";
+      src:url("vendor/qiaopi-opening-hand.woff2") format("woff2");
+      font-weight:400; font-style:normal; font-display:swap;
+    }
+    :root{
+      --bg:#0a0a0a;
+      --bg-grad:#141414;
+      --ink:#f2f2f2;
+      --muted:#b8b8b8;
+      --gold:#c9b48f;
+      --gold-light:#d8c39c;
+      --gold-soft:#d8c39c;
+      --paper:#e8e2d4;
+      /* —— 三十六轮：全站字体三家族 + 四级字号 ——
+         --f-hand 手写体（行楷链，仅 H1 与手迹点缀；weight 必须 400，伪加粗会糊掉笔画连带）
+         --f-disp 特殊重要标题体（仿宋链，H2）
+         --f-body 正文体（绝大多数文字，H3 + 正文 + 基底）
+         字号严格递减：h1 > h2 > h3 > body。⚠️ .wl-lg 不适用 --fs-h1（它是 3D 世界尺寸，见 --wl-lg） */
+      --f-hand:"QiaoPiHand","STXingkai","华文行楷","Xingkai SC","STXinwei","华文新魏","STKaiti","KaiTi","楷体","DFKai-SB",serif;
+      --f-disp:"FangSong","仿宋","FangSong_GB2312","STFangsong","SimSun",serif;
+      --f-body:"Sarasa Gothic SC","Songti SC","SimSun",serif;
+      --fs-h1:clamp(32px,4.8vw,66px);
+      --fs-h2:clamp(26px,3vw,40px);
+      --fs-h3:clamp(16px,1.35vw,18px);
+      --fs-body:clamp(15px,1.2vw,16px);
+      /* 九十一轮：全站字号四类统一（H1/H2/H3/正文，引导提示词归正文）。
+         豁免组（不参与四类，字号维持原值）：
+         · 装饰图形字 —— .loader .side-glyph(128px/24vw)、.ts-plus、.cm-gal-nav(箭头)、
+           .cm-close(×)、.pifen-info-close(×)、.pifen-active-hint::before(↩)、#cursor(+)、
+           .jr-seal-bg(64px/42px 大印章)、.ts-sound svg(图标尺寸)；
+         · 品牌字标 —— .loader .brand/.brand-sub、.hud-brand/.hud-sub、.ts-brand-sub（logotype，非阅读文本）；
+         · 拟物文本（随物件缩放，模拟批封原件/海图/印章上的字）—— .jr-letter 组(ll-addr/ll-to/ll-money/
+           ll-stamp/ll-body)、.jr-card 组(cq/cv/cs/「讫」::after)、.jr-port(埠口标签)、.jr-seal-tag(红签)、
+           .jr-echo(信笺回响)、.cm-note-sign(手写落款)、.jr-micro-map 组(7~11px)；
+         · 3D 世界尺寸 —— #welcome-text .wl-lg（--wl-lg，透视链内屏显尺寸，换 vw 口径会缩小一半）；
+         · 开场大字提示 —— .wt-hint / #wt-push-hint 挂靠正文 token 用 calc 放大（历史裁决保留，见各处注释）。 */
+    }
+    html, body{ margin:0; height:100%; }
+    body{
+      background:radial-gradient(circle at 50% 40%, #161616, #020202 60%, #020202);
+      font-family:var(--f-body); color:var(--ink);
+    }
+  /* ==================== 第四部分：侨批传递交互体验（journey） ====================
+     定位：「历史纪录片 + 互动」——不是答题小游戏。整段为独立交互层（不滚动驱动），
+     入口：太空段地图态点击（window.__journeyOpen）。⭐一一五轮四：卡片行排段的贴底入口
+     #journey-entry 已整体删除（用户：按钮+跳转功能都删），DOM/CSS/JS 三处同步摘除。
+     阶段状态机（本轮实现 ①年代选择，后续逐段补）：intro → era → region → … */
+  /* —— 贴底入口 #journey-entry 已删除（一一五轮四：用户要求删按钮+跳转功能）；
+     第四部分入口只剩太空段地图态点击（window.__journeyOpen）。 —— */
+
+  /* —— 七十四轮十：启程过渡（文字浮现于地图上 → 地图逐渐模糊 → journey 接管）—— */
+  /* 模糊罩层：backdrop-filter 摘除即恢复，不动 canvas 本体；z-910 压地图（900）、让入口（940） */
+  #jr-launch-blur{
+    position:fixed; inset:0; z-index:910; pointer-events:none;
+    backdrop-filter:blur(0px); -webkit-backdrop-filter:blur(0px);
+    background:rgba(4,8,14,0);
+    transition:backdrop-filter 1.7s ease, -webkit-backdrop-filter 1.7s ease, background 1.7s ease, opacity .6s ease;
+  }
+  #jr-launch-blur.go{ backdrop-filter:blur(13px); -webkit-backdrop-filter:blur(13px); background:rgba(4,8,14,0.34); }
+  #jr-launch-blur.bye{ opacity:0; }
+  /* 文字层：标题先浮现上浮、副题随后；z-920 盖地图、让 journey 层（950）接管 */
+  #jr-launch{
+    position:fixed; inset:0; z-index:920; pointer-events:none;
+    display:flex; flex-direction:column; align-items:center; justify-content:center; gap:22px;
+    opacity:0; transition:opacity .9s ease, opacity .6s ease;
+  }
+  #jr-launch.go{ opacity:1; }
+  #jr-launch.bye{ opacity:0; transition:opacity .55s ease; }
+  #jr-launch .jrl-title{
+    font-family:var(--f-hand);   /* 三十六轮：H1 归手写体；weight 700→400 防伪加粗糊字 */
+    font-weight:400;
+    font-size:var(--fs-h1);
+    letter-spacing:16px; text-indent:16px; color:#f3e8cf;
+    text-shadow:0 2px 22px rgba(0,0,0,0.6), 0 0 1px rgba(243,232,207,0.8);
+    transform:translateY(16px); transition:transform 1.5s cubic-bezier(.2,.7,.2,1);
+  }
+  #jr-launch.go .jrl-title{ transform:translateY(0); }
+  #jr-launch .jrl-sub{
+    font-size:var(--fs-body); line-height:1;
+    letter-spacing:7px; text-indent:7px; color:rgba(240,228,200,0.82);   /* 一一五轮：副句归正文 token（原 font:14px/1 裸值简写） */
+    opacity:0; transform:translateY(10px);
+    transition:opacity 1s ease .7s, transform 1s ease .7s;
+  }
+  #jr-launch.go .jrl-sub{ opacity:1; transform:translateY(0); }
+
+  /* —— 第四部分容器：档案纸张世界 —— */
+  #journey{
+    position:fixed; inset:0;
+    /* ⭐ 本轮（用户②）：#journey 背景透明，让 z-900 太空 canvas 海图透出、作为唯一地图；
+       纸面背景改由 ③④⑤⑦ 各 stage 自带（见 #jrScene/#jrSea/#jrHome），海图屏本身不铺纸。 */
+    z-index:950;
+    background:transparent;
+    opacity:0; visibility:hidden; pointer-events:none;
+    transition:opacity 1.1s ease, visibility 0s linear 1.1s;
+    overflow:hidden;
+    font-family:var(--f-body);
+    color:#2a2018;
+  }
+  /* ⭐ 本轮：非海图 stage 自带纸面背景 + 纸纹 + 暗角（海图屏交给 canvas 地图，不铺纸） */
+  #jrScene, #jrSea, #jrHome{
+    background:
+      repeating-linear-gradient(0deg, rgba(120,90,40,0.028) 0 1px, transparent 1px 3px),
+      repeating-linear-gradient(90deg, rgba(120,90,40,0.022) 0 1px, transparent 1px 4px),
+      radial-gradient(ellipse at 50% 42%, rgba(255,250,238,0.55) 0%, rgba(255,250,238,0) 55%),
+      radial-gradient(ellipse at 50% 50%, #f1e7d2 0%, #e9dcc0 58%, #ddcba6 100%);
+    box-shadow:inset 0 0 220px 40px rgba(70,48,20,0.30);
+  }
+  body.journey-active #journey{
+    opacity:1; visibility:visible; pointer-events:auto;
+    transition:opacity 1.1s ease;
+  }
+  /* ⭐ 本轮：#journey 暗角/纸纹原伪元素已移入各非海图 stage 自带背景；海图屏不铺纸，故此处删除 */
+
+  /* —— intro 拍：进场字幕 —— */
+  .jr-intro{
+    position:absolute; inset:0; display:flex; flex-direction:column; align-items:center; justify-content:center;
+    gap:26px; z-index:5; transition:opacity .9s ease;
+  }
+  .jr-intro.gone{ opacity:0; pointer-events:none; }
+  .jr-intro-kicker{
+    font-size:var(--fs-h3); letter-spacing:10px; color:#8a6a3e; text-indent:10px;   /* 三十六轮：H3 */
+    opacity:0; animation:jrInk 1.2s ease .35s forwards;
+  }
+  .jr-intro-title{
+    font-family:var(--f-hand);   /* 三十六轮：H1 归手写体 */
+    font-size:var(--fs-h1); font-weight:400; letter-spacing:14px; text-indent:14px; color:#241b12;
+    opacity:0; filter:blur(6px); transform:translateY(8px);
+    animation:jrInk 1.5s ease .8s forwards;
+  }
+  @keyframes jrInk{
+    to{ opacity:1; filter:blur(0); transform:translateY(0); }
+  }
+
+  /* —— ⭐本轮：时间轴改为横向、叠在地图之上（z 高于 .jr-mapwrap）、略透露地图 —— */
+  .jr-map-zone{ position:absolute; inset:0; width:100%; height:100%; margin:0; }
+  .jr-map-zone .jr-mapwrap{ width:100%; height:100%; margin:0; }
+  /* 容器：横向底栏，凌驾地图之上，略透（opacity:.82 让地图轻微透出） */
+  .jr-era-col{
+    position:absolute; left:50%; top:50%; bottom:auto; transform:translate(-50%, -50%) translateY(26px);
+    width:min(1100px, 92vw); height:auto;
+    display:flex; flex-direction:column; align-items:stretch; justify-content:flex-end;
+    opacity:0; pointer-events:none;
+    transition:opacity .95s ease, transform .95s cubic-bezier(.22,.9,.3,1.04);
+    z-index:6;   /* 高于 .jr-mapwrap（z auto），凌驾地图图层之上 */
+  }
+  .jr-era-col.tl-in{ opacity:.82; transform:translate(-50%, -50%); pointer-events:auto; }
+  /* ⭐ 本轮：时间轴进场即让海图图层轻微模糊（看不清那种）；仅作用于地图本体，时间轴不受影响 */
+  .jr-mapwrap{ transition:filter .95s ease; }
+  .jr-mapwrap.dim{ filter:blur(3px); }
+  /* ⭐ 本轮：地图入场 = 局部(福建·广东) → 整体，单一动画，杜绝「两张地图/被替换」观感 */
+  @keyframes mapPartToWhole{ from{ transform:scale(2.4); } to{ transform:scale(1); } }
+  .jr-map-zone.map-in .jr-mapfocus{ animation:mapPartToWhole 1.6s cubic-bezier(.45,0,.55,1) both; }   /* ⭐ 本轮：缓动改为先慢·中间快·最后再慢（ease-in-out） */
+  /* ⭐ 本轮（用户③）：选期确认动画——整体→局部，焦点落所选海外侨乡，埠口亮起 */
+  @keyframes mapWholeToPart{ from{ transform:scale(1); } to{ transform:scale(2.4); } }
+  .jr-map-zone.map-out .jr-mapfocus{ animation:mapWholeToPart 1.6s cubic-bezier(.45,0,.55,1) both; }
+  /* 时间轴退场：确认选期后淡出，不再遮挡地图 */
+  .jr-era-col.tl-out{ opacity:0 !important; pointer-events:none; transform:translate(-50%, -50%) translateY(26px); transition:opacity .6s ease; }
+  /* 轴线：沿用基础横向 .jr-tl-line（left:0;right:0;top:50%;height:2px），进场从左横展 */
+  .jr-era-col .jr-tl-line{
+    transform:scaleX(0); transform-origin:0 50%;
+    transition:transform .95s cubic-bezier(.3,.55,.2,1) .2s;
+  }
+  .jr-era-col.tl-in .jr-tl-line{ transform:scaleX(1); }
+  /* 节点：沿用基础横向定位（top:50%; left:calc(4% + var(--f)*92%)），自下而上淡入弹出 */
+  .jr-era-col .jr-node{
+    opacity:0; transform:translateY(18px) scale(.5);
+    transition:opacity .55s ease calc(.4s + var(--f,0)*.55s),
+               transform .55s cubic-bezier(.2,.8,.3,1.3) calc(.4s + var(--f,0)*.55s);
+  }
+  .jr-era-col.tl-in .jr-node{ opacity:1; transform:translateY(0) scale(1); }
+  /* 横向布局：timeline 占满底栏宽，轨道定高 120px；取消一切纵向覆盖，交回基础横向规则 */
+  .jr-era-col .jr-timeline{ width:100%; flex:0 0 auto; min-height:0; cursor:pointer; }
+  .jr-era-col .jr-tl-track{ height:120px; }
+  /* 年份数字标签沿用基础交错上下（.jr-node:nth-child 奇数在下 / 偶数在上），无需覆盖 */
+  .jr-era-col .jr-caption{ margin-top:1.6vh; min-height:0; flex:0 0 auto; text-align:center; }
+  .jr-era-col .jr-cap-year{ font-size:calc(var(--fs-h2) + 4px); letter-spacing:3px; text-indent:3px; margin-bottom:8px; }
+  .jr-era-col .jr-cap-text{ letter-spacing:2px; line-height:1.7; }
+  .jr-kicker{
+    font-size:var(--fs-h3); letter-spacing:8px; text-indent:8px; color:#8a6a3e; margin-bottom:14px;   /* 三十六轮：H3 */
+  }
+  .jr-era-sub{
+    font-size:var(--fs-body); letter-spacing:3px; color:#5c4a30; margin:0 0 7vh; text-align:center;   /* 三十六轮：正文 token */
+  }
+
+  .jr-timeline{ width:min(1160px, 86vw); user-select:none; touch-action:none; cursor:pointer; }
+  .jr-tl-track{ position:relative; height:120px; }
+  .jr-tl-line{
+    position:absolute; left:0; right:0; top:50%; height:2px; margin-top:-1px;
+    background:linear-gradient(90deg, rgba(42,32,24,0) 0%, #3a2c1c 7%, #3a2c1c 93%, rgba(42,32,24,0) 100%);
+  }
+  /* 九十二轮：轴上加刻度齿（档案卷尺语感，纯 CSS 无图片）——细竖齿随主线两端一起渐隐 */
+  .jr-tl-line::after{
+    content:""; position:absolute; left:0; right:0; top:-5px; bottom:-5px;
+    background:repeating-linear-gradient(90deg, rgba(58,44,28,.42) 0 1px, transparent 1px 34px);
+    -webkit-mask:linear-gradient(90deg, transparent 0, #000 9%, #000 91%, transparent 100%);
+    mask:linear-gradient(90deg, transparent 0, #000 9%, #000 91%, transparent 100%);
+  }
+  /* 拖动游标：一枚竖直墨针 + 顶珠（--f ∈ [0,1] 由 JS 写入，横竖排各自换算） */
+  .jr-tl-cursor{
+    position:absolute; top:50%; left:calc(4% + var(--f,0)*92%); width:2px; height:64px; margin:-32px 0 0 -1px;
+    background:#7a2c1e; opacity:0; transition:opacity .4s ease, left .35s ease;
+    pointer-events:none;
+  }
+  .jr-tl-cursor::before{
+    content:""; position:absolute; left:50%; top:-12px; width:9px; height:9px;
+    transform:translateX(-50%) rotate(45deg); background:#7a2c1e;
+  }
+  .jr-timeline.dragging .jr-tl-cursor{ opacity:.9; transition:opacity .4s ease; }
+  /* 八十三轮二：时间轴上悬停 = 一道虚线竖针（对位可视），选中过年份后竖针常驻吸附在节点上
+     （拖完松手那一下由 left 过渡动画吸附过去）。
+     ⭐一四五轮晚：纸飞机光标随 era 独屏移除——地图屏要留系统光标点埠口，
+     cursor:none 若带到整屏会砸掉埠口的可点性。 */
+  .jr-timeline.hovering:not(.dragging) .jr-tl-cursor{
+    opacity:.5; background:repeating-linear-gradient(180deg,#7a2c1e 0 5px,rgba(0,0,0,0) 5px 8px);
+    transition:opacity .4s ease;   /* 悬停跟手：去掉 left 过渡，竖针即时贴指针 */
+  }
+  .jr-timeline.has-sel:not(.dragging):not(.hovering) .jr-tl-cursor{ opacity:.9; }
+  /* 年份节点：交错上下（--f ∈ [0,1] 由 JS 写入） */
+  .jr-node{
+    position:absolute; top:50%; left:calc(4% + var(--f,0)*92%); width:44px; height:44px; margin:-22px 0 0 -22px;
+    display:flex; align-items:center; justify-content:center;
+    background:none; border:none; padding:0; cursor:pointer; font-family:inherit;
+  }
+  .jr-node .dot{
+    width:7px; height:7px; border-radius:50%; background:#3a2c1c;
+    /* 九十二轮：串珠节点——纸色断轴环把轴线在节点处「打断」，外缘再收一道细环（卷轴挂珠语感） */
+    box-shadow:0 0 0 3px #f0e6d0, 0 0 0 4px rgba(58,44,28,.38);
+    transition:transform .35s cubic-bezier(.2,.8,.3,1.3), background .35s, box-shadow .35s;
+  }
+  .jr-node .yr{
+    position:absolute; left:50%; transform:translateX(-50%);
+    font-family:var(--f-hand);   /* ⭐ 本轮：年份数字统一用「1885–1949」的数字字体 */
+    font-size:var(--fs-h3); letter-spacing:2px; color:#4a3826; white-space:nowrap;   /* 九十一轮：年份标签归 H3 */
+    transition:color .3s, font-size .3s;
+  }
+  .jr-node:nth-child(odd) .yr{ bottom:calc(50% + 22px); }
+  .jr-node:nth-child(even) .yr{ top:calc(50% + 22px); }
+  .jr-node:hover .dot{ transform:scale(1.7); }
+  /* 选中：暗红印章双圈 */
+  .jr-node.sel .dot{
+    background:#c62828; transform:scale(1.95);
+    box-shadow:0 0 0 5px rgba(198,40,40,0.22), 0 0 0 2px rgba(198,40,40,0.75), 0 0 12px rgba(198,40,40,0.55);
+  }
+  .jr-node.sel .yr{ color:#b71c1c; font-size:calc(var(--fs-h3) + 3px); font-weight:700; }   /* 选中放大=鲜红加粗，一眼可见 */
+  /* ⭐ 本轮：选中年份高亮底盘，避免「点了没反应」的观感 */
+  .jr-node.sel .yr{ background:rgba(255,247,236,0.92); padding:1px 8px; border-radius:11px; box-shadow:0 1px 5px rgba(140,30,20,0.30); }
+  /* ⭐ 本轮：四区间背景带 + 边界年份刻度（取代旧的离散年份节点；游标置于最上层） */
+  .jr-era-col .jr-tl-cursor{ z-index:3; }
+  .jr-era-col .jr-iv, .jr-era-col .jr-tick{ z-index:1; }
+  .jr-era-col .jr-iv{
+    position:absolute; top:6px; bottom:6px;
+    left:calc(4% + var(--f0,0) * 92%); width:calc((var(--f1,1) - var(--f0,0)) * 92%);
+    border-left:1px dashed rgba(120,90,50,.28); border-right:1px dashed rgba(120,90,50,.28);
+    display:flex; align-items:center; justify-content:center;
+    font-family:var(--f-disp); font-size:var(--fs-h3); letter-spacing:1px;
+    color:#6b5236; opacity:.5; transition:opacity .3s ease, background .3s ease;
+    pointer-events:none; overflow:hidden; white-space:nowrap;
+  }
+  .jr-era-col .jr-iv.active{ opacity:1; background:rgba(180,140,80,.12); }
+  .jr-era-col .jr-tick{
+    position:absolute; top:50%; left:calc(4% + var(--f,0) * 92%); width:0; height:0;
+    pointer-events:none;
+  }
+  .jr-era-col .jr-tick .yr{
+    position:absolute; left:50%; transform:translateX(-50%); top:calc(50% + 36px);
+    font-family:var(--f-hand); font-size:var(--fs-h2); letter-spacing:2px; color:#4a3826; white-space:nowrap;
+  }
+
+  /* —— 年代字幕：墨迹显现 —— */
+  .jr-caption{ margin-top:6.5vh; text-align:center; min-height:118px; }
+  .jr-cap-year{
+    font-family:var(--f-hand);   /* 三十六轮：H1 归手写体 */
+    font-size:var(--fs-h1); font-weight:400; letter-spacing:6px; text-indent:6px;
+    color:#241b12; margin-bottom:14px;
+  }
+  .jr-cap-text{
+    font-size:var(--fs-body); letter-spacing:3px; color:#4a3826; line-height:1.9; white-space:pre-line;   /* 三十六轮：正文 token；⭐本轮：提示语按 \n 折行 */
+  }
+  .jr-cap-anim .jr-cap-year, .jr-cap-anim .jr-cap-text{
+    opacity:0; filter:blur(5px); transform:translateY(6px);
+  }
+  .jr-cap-anim .jr-cap-year{ animation:jrInk .9s ease .05s forwards; }
+  .jr-cap-anim .jr-cap-text{ animation:jrInk 1.1s ease .3s forwards; }
+
+  /* —— 继续按钮（选中年代后浮现）—— */
+  .jr-next{
+    margin-top:4vh; padding:12px 42px;
+    font-size:var(--fs-body); line-height:1; font-family:inherit; letter-spacing:6px; text-indent:6px;   /* 九十一轮：按钮文字归正文；原 font:15px/1 inherit 是病句（keyword 塞 family 位整句回退），拆开写 */
+    color:#f1e7d2; background:#3a2c1c; border:1px solid #3a2c1c; border-radius:2px;
+    cursor:pointer; opacity:0; visibility:hidden; transform:translateY(8px);
+    transition:opacity .7s ease .15s, transform .7s ease .15s, background .3s;
+  }
+  .jr-next.ready{ opacity:1; visibility:visible; transform:none; }
+  .jr-next:hover{ background:#241b12; }
+  .jr-next[disabled]{ cursor:default; }
+
+  .jr-journey-actions{
+    position:absolute; top:26px; right:30px; z-index:8;
+    display:grid; justify-items:end;
+  }
+  #journey-exit{
+    padding:8px 18px; background:none;
+    font-size:var(--fs-body); line-height:1; font-family:inherit; letter-spacing:3px; color:#8a6a3e;   /* 一一五轮：按钮文字归正文 token（原 font:13px/1 inherit 病句简写，同九十一轮 .jr-next 口径） */
+    border:0; cursor:pointer;
+    opacity:0; transition:opacity .8s ease .5s, color .3s;
+  }
+  body.journey-active #journey-exit{ opacity:1; }
+
+  /* ==================== journey ②~⑦：海图 / 情境 / 信息整理 / 跨海 / 抵达 ==================== */
+  .jr-stage{
+    position:absolute; inset:0; display:flex; flex-direction:column; align-items:center;
+    justify-content:flex-start; padding:52px 7vw 40px; z-index:4;
+    overflow-y:auto; scrollbar-width:none; overscroll-behavior:contain;
+    /* 安全居中：内容矮时上下撑杆等分居中，内容高时撑杆归零 + 可滚动（防顶部裁切）。
+       padding-top 避让 journey 固定红签/退出按钮。 */
+    opacity:0; visibility:hidden; transform:translateY(10px);
+    transition:opacity 1s ease, transform 1s ease, visibility 0s linear 1s;
+    pointer-events:none;
+  }
+  .jr-stage::before, .jr-stage::after{ content:""; flex:1 1 auto; }
+  /* ⚠️ stage 直接子项禁止收缩：否则内容超一屏时被 flex-shrink 压扁，
+     desk 装不下批封+卡片、center 布局向两头对称溢出（letter 顶出来盖标题）。
+     溢出一律交给撑杆归零 + stage 自身滚动。 */
+  .jr-stage > *{ flex-shrink:0; }
+  .jr-stage::-webkit-scrollbar{ display:none; }
+  .jr-stage.show{ opacity:1; visibility:visible; transform:none; transition:opacity 1s ease, transform 1s ease; pointer-events:auto; }
+
+  /* —— ② 海外出发地：摊开的旧海图（第七十四轮五：民国纸色海图，与档案风统一）—— */
+  /* ⭐ 本轮：小相框地图 → 铺满整屏的背景地图（删相框/边框/投影/旋转，selection 浮层直接叠在地图上）*/
+  .jr-mapwrap{
+    position:absolute; inset:0; width:100%; height:100%;
+    background:#e7dbba; border:none; border-radius:0; box-shadow:none;
+    transform:none; overflow:hidden; margin:0;
+  }
+  .jr-mapwrap img{ position:absolute; inset:0; width:100%; height:100%; object-fit:cover; display:block; opacity:1; }
+  /* ⭐ 本轮（用户：地图铺满整屏）：去掉 scale(2) 聚焦放大——PORTS / HOME / 航线
+     原本就是「整图 0..1 百分比」坐标系（83 轮目验锚定），聚焦只是视觉放大镜；
+     去掉放大后它们直接落在整屏地图的正确地理位置上，无需重新标定。埠口不再反向 scale。 */
+  .jr-mapfocus{ position:absolute; inset:0; transform-origin:60% 52%; transform:scale(1); will-change:transform; }
+  .jr-mapfocus .jr-port{ transform:none; }
+  .jr-routes{ position:absolute; inset:0; width:100%; height:100%; }
+  .jr-route{ fill:none; stroke:rgba(90,60,30,0.55); stroke-width:1.6; stroke-dasharray:5 5; opacity:0; transition:opacity .5s; }
+  .jr-route.lit{ stroke:#8f3222; stroke-dasharray:none; opacity:0.95;
+    stroke-dashoffset:0; animation:jrDraw 2.2s ease forwards; }
+  @keyframes jrDraw{ from{ stroke-dasharray:1200; stroke-dashoffset:1200; } to{ stroke-dasharray:1200; stroke-dashoffset:0; } }
+  .jr-port{    position:absolute; left:calc(var(--x)*100%); top:calc(var(--y)*100%);
+    width:52px; height:34px; margin:-17px 0 0 -26px; padding:0;
+    background:none; border:none; cursor:pointer; font-family:var(--f-hand);   /* 二四八轮：埠口标签归手写体（.pn 继承） */
+    color:#4a3826; font-size:12px; letter-spacing:2px; white-space:nowrap;
+  }
+  .jr-port::before{
+    content:""; position:absolute; left:50%; top:50%; width:9px; height:9px;
+    transform:translate(-50%,-50%); border-radius:50%;
+    background:#7a5c32; box-shadow:0 0 0 2px rgba(122,92,50,0.35);
+    transition:transform .3s, background .3s, box-shadow .3s;
+  }
+  .jr-port .pn{ position:absolute; left:50%; top:calc(50% + 8px); transform:translateX(-50%); }
+  .jr-port:hover::before{ transform:translate(-50%,-50%) scale(1.5); }
+  .jr-port.sel::before{
+    background:#c62828; transform:translate(-50%,-50%) scale(1.85);
+    box-shadow:0 0 0 4px rgba(198,40,40,0.32), 0 0 14px rgba(198,40,40,0.65);
+  }
+  .jr-port.sel{ color:#b71c1c; }
+  /* ⭐ 本轮（用户③）：埠口点延迟出现——选时间按「确定」、地图整体→局部后才冒出来（容器 .ports-off 控制） */
+  .jr-port{ transition:opacity .7s ease; }
+  .jr-map-zone.ports-off .jr-port{ opacity:0; visibility:hidden; pointer-events:none; }
+  /* ⭐ 本轮：选中埠口的名称做成高亮胶囊，褐色圆圈选中后一目了然 */
+  .jr-port.sel .pn{
+    background:rgba(255,247,236,0.94); padding:2px 8px; border-radius:11px;
+    box-shadow:0 1px 5px rgba(140,30,20,0.35); font-weight:700; color:#b71c1c;
+  }
+  /* ⭐ 本轮：继续按钮浮层叠在地图上（埠口浮层字幕已按需求删除）*/
+  #jrNext2{
+    position:absolute; left:50%; bottom:4.5vh; transform:translateX(-50%);
+    margin:0; z-index:7;
+  }
+
+  /* —— ③④ 历史情境 + 信息整理：桌面上的批封与档案卡 —— */
+  /* 八十三轮四：scene 拍副标题不必给 era 拍的 7vh 大下边距（重排后一屏空间紧张） */
+  #jrScene .jr-era-sub{ margin-bottom:1.2vh; }
+  /* 八十三轮四：按草图重排 —— 左大区=影像位（后期放视频）、右上=侨批信纸、右下=选项（3 列网格） */
+  .jr-desk{
+    position:relative; width:min(1180px, 94vw); margin-top:1.6vh;
+    display:grid; grid-template-columns:minmax(0,1.05fr) minmax(0,1fr);
+    grid-template-rows:auto auto; gap:2vh 2.4vw; align-items:stretch;
+  }
+  /* 影像占位（左大区，纵跨两行）：虚线框 + 斜纹底，档案风淡化处理 */
+  .jr-videoph{
+    grid-column:1; grid-row:1 / span 2; min-height:100%;
+    border:1.5px dashed rgba(90,70,38,0.5); border-radius:3px;
+    display:flex; flex-direction:column; align-items:center; justify-content:center; gap:12px;
+    padding:20px 24px;   /* 一五八轮 polish：窄屏时文字不贴虚线框 */
+    color:rgba(92,74,48,0.62);
+    background:repeating-linear-gradient(45deg, rgba(120,90,40,0.05) 0 14px, rgba(0,0,0,0) 14px 28px);
+  }
+  .jr-videoph .vp-tag{ font-size:var(--fs-h3); letter-spacing:6px; text-indent:6px; }   /* 三十六轮：H3 */
+  .jr-videoph .vp-sub{ font-size:var(--fs-body); letter-spacing:3px; color:rgba(92,74,48,0.45); }   /* 九十一轮：正文 token */
+  /* 批封（桌面原件）：竖排批面 —— 右上 */
+  .jr-letter{
+    position:relative; grid-column:2; grid-row:1; justify-self:center;
+    font-family:var(--f-hand);   /* 二四八轮：拟物原件字（批封竖排正文/收启/批局戳/银元戳）归手写体 */
+    width:236px; height:300px; flex:none;
+    background:linear-gradient(160deg, #f4ead2 0%, #eaddbc 70%, #e2d0a8 100%);
+    border:1px solid rgba(120,90,44,0.5); border-radius:2px;
+    box-shadow:0 10px 28px rgba(70,48,16,0.28);
+    transform:rotate(-1.6deg);
+    writing-mode:vertical-rl; text-orientation:mixed;
+    padding:22px 20px; color:#3a2c1c;
+  }
+  .jr-letter .ll-addr{ font-size:15px; letter-spacing:4px; line-height:1.7; }
+  .jr-letter .ll-to{ font-size:17px; letter-spacing:5px; margin-top:14px; }
+  .jr-letter .ll-money{
+    position:absolute; right:18px; top:20px; width:34px; padding:10px 0;
+    background:#a63a26; color:#f6e8cc; font-size:13px; letter-spacing:4px;
+    text-align:center; line-height:1.5; border-radius:1px;
+  }
+  .jr-letter .ll-stamp{
+    position:absolute; left:16px; bottom:18px; width:74px; height:74px;
+    border:2px solid rgba(166,58,38,0.75); border-radius:50%;
+    display:flex; align-items:center; justify-content:center;
+    color:rgba(166,58,38,0.85); font-size:11px; letter-spacing:2px; text-align:center;
+    line-height:1.5; transform:rotate(-12deg); writing-mode:horizontal-tb;
+    opacity:0; transition:opacity .6s ease .2s, transform .6s ease .2s;
+  }
+  .jr-letter.sealed .ll-stamp{ opacity:1; transform:rotate(-12deg) scale(1); }
+  .jr-letter .ll-line{ position:absolute; left:0; right:0; top:0; bottom:0; pointer-events:none;
+    background:repeating-linear-gradient(0deg, rgba(120,90,40,0.03) 0 1px, rgba(0,0,0,0) 1px 3px); }
+
+  /* 迷你批封（信息卡）：泛黄纸底 + 朱红双线框 + 竖排批面字 + 角上批局小戳
+     八十三轮四：右下 3 列网格（12 张 = 4 行），卡高收紧保证一屏放得下 */
+  .jr-cards{ grid-column:2; grid-row:2; display:grid; grid-template-columns:repeat(3,1fr);
+    gap:10px; align-content:start; }
+  .jr-card{
+    position:relative; width:auto; height:126px; padding:0; margin:0;
+    writing-mode:vertical-rl; text-orientation:mixed;
+    display:flex; align-items:center; justify-content:center;
+    background:linear-gradient(160deg, #f4ead2 0%, #eaddbc 70%, #e2d0a8 100%);
+    border:1px solid rgba(120,90,44,0.5); border-radius:2px;
+    box-shadow:0 4px 12px rgba(70,48,16,0.16);
+    cursor:pointer; font-family:var(--f-hand); color:#3a2c1c;   /* 二四八轮：迷你批卡归手写体（骑缝注/竖排批面/批戳/「讫」全继承） */
+    transform:rotate(var(--tilt,0deg));
+    transition:transform .3s, box-shadow .3s, opacity .6s, filter .6s;
+  }
+  /* 朱红双线框：批封红签边框（border + outline 成双线），内衬纸纹 */
+  .jr-card::before{
+    content:""; position:absolute; inset:5px; pointer-events:none;
+    border:1px solid rgba(166,58,38,0.5);
+    outline:1px solid rgba(166,58,38,0.22); outline-offset:1.5px;
+    background:repeating-linear-gradient(90deg, rgba(120,90,40,0.03) 0 1px, rgba(0,0,0,0) 1px 3px);
+  }
+  /* 问题：骑缝小注（横排细字，像档案员的铅笔注记） */
+  .jr-card .cq{
+    position:absolute; left:0; right:0; top:6px;
+    writing-mode:horizontal-tb; text-align:center;
+    font-size:9px; letter-spacing:1.5px; color:#8a6a3e;
+  }
+  /* 批面信息：竖排墨字（卡高收紧后字号随降，保证 10 字内不溢出） */
+  .jr-card .cv{
+    font-size:10.5px; letter-spacing:0.5px; line-height:1; white-space:nowrap;
+    color:#2e2317; padding-top:17px;
+  }
+  /* 左下角批局小戳（装饰） */
+  .jr-card .cs{
+    position:absolute; left:9px; bottom:8px; width:16px; height:16px;
+    writing-mode:horizontal-tb; font-style:normal;
+    border:1px solid rgba(166,58,38,0.55); border-radius:2px;
+    color:rgba(166,58,38,0.6); font-size:9px; line-height:15px; text-align:center;
+    transform:rotate(-6deg); opacity:0.85;
+  }
+  .jr-card:hover{ transform:rotate(var(--tilt,0deg)) translateY(-3px); box-shadow:0 8px 18px rgba(70,48,16,0.24); }
+  /* 答对：红框转深 + 右下朱印「讫」落章 */
+  .jr-card.ok{ cursor:default; transform:rotate(var(--tilt,0deg)) translateY(-3px); box-shadow:0 8px 18px rgba(143,50,34,0.2); }
+  .jr-card.ok::before{ border-color:rgba(166,58,38,0.75); outline-color:rgba(166,58,38,0.35); }
+  .jr-card::after{
+    content:"讫"; position:absolute; right:8px; bottom:8px;
+    width:22px; height:22px; writing-mode:horizontal-tb;
+    border:1.5px solid rgba(166,58,38,0.85); border-radius:3px;
+    color:rgba(166,58,38,0.9); font-size:13px; line-height:20px; text-align:center;
+    background:rgba(166,58,38,0.06);
+    opacity:0; transform:rotate(-10deg) scale(1.7);
+    transition:opacity .25s, transform .25s cubic-bezier(.2,1.4,.4,1);
+  }
+  .jr-card.ok::after{ opacity:1; transform:rotate(-10deg) scale(1); }
+  .jr-card.faded{ opacity:0.28; pointer-events:none; filter:grayscale(0.7); transform:rotate(var(--tilt,0deg)); box-shadow:none; }
+  /* 卡片归档：飞向批封 */
+  .jr-card.archive{ transition:transform .7s ease, opacity .7s ease; transform:translate(var(--ax,300px), var(--ay,-60px)) scale(0.4) rotate(8deg); opacity:0; pointer-events:none; }
+
+  /* 整理提示行（错误反馈的短句） */
+  .jr-hintline{
+    margin-top:2.6vh; min-height:22px; font-size:var(--fs-body); letter-spacing:3px; color:#8a5a2e;   /* 九十一轮：提示词归正文 */
+    opacity:0; transition:opacity .5s;
+  }
+  .jr-hintline.on{ opacity:1; }
+
+  /* —— ⑤⑥ 跨海：行船 —— */
+  .jr-sea-hint{ margin-top:2.2vh; font-size:var(--fs-body); letter-spacing:3px; color:#5c4a30; }   /* 九十一轮：提示词归正文 */
+  .jr-boat{ cursor:grab; }
+  .jr-boat:active{ cursor:grabbing; }
+  /* 船身随波摇摆（内层 g，transform-box 让 origin 取自身包围盒） */
+  .jr-boat-sway{
+    animation:jrSway 3.6s ease-in-out infinite;
+    transform-box:fill-box; transform-origin:center;
+  }
+  @keyframes jrSway{
+    0%,100%{ transform:rotate(-3.5deg) translateY(0); }
+    50%{ transform:rotate(3.5deg) translateY(-1.6px); }
+  }
+
+  /* —— ⑦ 抵达故乡 —— */
+  .jr-home-scene{
+    position:relative; width:min(860px, 90vw); height:min(46vh, 380px); margin-top:3vh;
+    background:linear-gradient(180deg, #efe0c0 0%, #e7cf9e 55%, #d9b97e 100%);
+    border:1px solid rgba(120,90,44,0.5); border-radius:2px; overflow:hidden;
+    box-shadow:0 14px 40px rgba(58,40,14,0.3), 0 0 0 6px rgba(233,220,192,0.6), 0 0 0 7px rgba(90,70,38,0.4);
+  }
+  .jr-home-scene svg{ position:absolute; inset:0; width:100%; height:100%; }
+  .jr-end-title{
+    font-family:var(--f-disp);   /* 三十六轮：H2 归仿宋 */
+    font-size:var(--fs-h2); font-weight:600; letter-spacing:10px; text-indent:10px;
+    color:#241b12; margin-top:4.5vh;
+  }
+  .jr-end-sub{ font-size:var(--fs-body); letter-spacing:4px; color:#5c4a30; margin-top:14px; }   /* 九十一轮：副句归正文 */
+  .jr-again{
+    margin-top:3.4vh; padding:11px 36px;
+    font-size:var(--fs-body); line-height:1; font-family:inherit; letter-spacing:5px; text-indent:5px;   /* 九十一轮：同 .jr-next，font 简写病句拆开 */
+    color:#3a2c1c; background:none; border:1px solid #6a5432; border-radius:2px; cursor:pointer;
+    transition:background .3s, color .3s;
+  }
+  .jr-again:hover{ background:#3a2c1c; color:#f1e7d2; }
+
+  /* 两枚按钮并排（结束态） */
+  .jr-btnrow{ display:flex; gap:18px; }
+
+  /* ==================== journey 艺术化：氛围 / 质感 / 情感细节 ==================== */
+  /* 漂浮墨尘（JS 生成 26 枚，缓慢上浮） */
+  .jr-mote{
+    position:absolute; bottom:-4vh; width:3px; height:3px; border-radius:50%;
+    background:rgba(90,64,28,0.35); pointer-events:none; z-index:3;
+    animation:jrFloat linear infinite;
+  }
+  @keyframes jrFloat{
+    0%{ transform:translateY(0) translateX(0); opacity:0; }
+    12%{ opacity:var(--mo,0.5); }
+    85%{ opacity:var(--mo,0.5); }
+    100%{ transform:translateY(-108vh) translateX(var(--mx,14px)); opacity:0; }
+  }
+  /* 岁月斑：纸面右下/左上两枚黄褐晕 + 顶部批局红签 */
+  .jr-age{
+    position:absolute; inset:0; pointer-events:none; z-index:2;
+    background:
+      radial-gradient(circle 130px at 88% 96%, rgba(150,104,36,0.13), rgba(150,104,36,0) 70%),
+      radial-gradient(circle 100px at 6% 8%, rgba(150,104,36,0.10), rgba(150,104,36,0) 70%),
+      radial-gradient(circle 60px at 70% 20%, rgba(150,104,36,0.06), rgba(150,104,36,0) 70%);
+  }
+  /* ⭐ 本轮：顶部红签（.jr-seal-tag）已按用户要求删除（红框+文字一并移除） */
+  /* intro 大印章背景装饰 */
+  .jr-seal-bg{
+    position:absolute; right:12%; top:16%; width:170px; height:170px; z-index:3;
+    border:3px solid rgba(166,58,38,0.14); border-radius:50%;
+    display:flex; align-items:center; justify-content:center;
+    font-size:64px; color:rgba(166,58,38,0.12); font-weight:600;
+    transform:rotate(12deg); pointer-events:none;
+  }
+  /* era：年代情感引言 */
+  .jr-cap-sub{
+    margin-top:10px; font-size:var(--fs-body); letter-spacing:3px; color:#8a6a3e; opacity:0.9;   /* 九十一轮：引言副句归正文 */
+  }
+  /* 节点选中墨圈扩散 */
+  .jr-node.sel .dot::after{
+    content:""; position:absolute; left:50%; top:50%; width:7px; height:7px;
+    margin:-3.5px 0 0 -3.5px; border-radius:50%;
+    border:1px solid rgba(143,50,34,0.6);
+    animation:jrRipple 1.1s ease-out forwards;
+  }
+  .jr-node .dot{ position:relative; }
+  @keyframes jrRipple{
+    from{ transform:scale(1); opacity:0.9; }
+    to{ transform:scale(5.5); opacity:0; }
+  }
+  /* region：罗盘装饰（缓慢旋转） */
+  .jr-compass{
+    position:absolute; left:26px; bottom:22px; width:64px; height:64px; z-index:4;
+    opacity:0.5; animation:jrSpin 90s linear infinite; pointer-events:none;
+  }
+  @keyframes jrSpin{ to{ transform:rotate(360deg); } }
+  /* 埠口温度句（海图下方第二行） */
+  /* scene：批封入场 + 朱印落章 + 信笺正文 */
+  .jr-stage.show .jr-letter{ animation:jrLetterIn 1.2s cubic-bezier(.2,.7,.2,1) .15s backwards; }
+  @keyframes jrLetterIn{
+    from{ transform:rotate(-1.6deg) translateX(60px); opacity:0; }
+    to{ transform:rotate(-1.6deg) translateX(0); opacity:1; }
+  }
+  .jr-letter .ll-body{
+    position:absolute; left:12px; top:16px; bottom:96px; width:20px;
+    writing-mode:vertical-rl; font-size:9px; letter-spacing:3px; line-height:2;
+    color:rgba(58,44,28,0.85); opacity:0; transition:opacity 1.6s ease .5s;
+  }
+  .jr-letter.sealed .ll-body{ opacity:1; }
+  /* sea：航迹垫底 + 提示情感 */
+  /* home：炊烟 / 门灯暖光 / 飞鸟 */
+  .jr-smoke{
+    position:absolute; width:5px; border-radius:3px;
+    background:linear-gradient(180deg, rgba(90,70,40,0), rgba(90,70,40,0.35));
+    animation:jrSmoke 7s ease-in-out infinite; pointer-events:none;
+  }
+  @keyframes jrSmoke{
+    0%{ transform:translateY(0) scaleY(0.6); opacity:0; }
+    25%{ opacity:0.8; }
+    100%{ transform:translateY(-64px) scaleY(1.4); opacity:0; }
+  }
+  .jr-glow{
+    position:absolute; width:56px; height:56px; border-radius:50%;
+    background:radial-gradient(circle, rgba(255,196,110,0.75) 0%, rgba(255,196,110,0) 68%);
+    animation:jrBreath 3.2s ease-in-out infinite; pointer-events:none;
+  }
+  @keyframes jrBreath{ 0%,100%{ opacity:0.55; } 50%{ opacity:1; } }
+  .jr-bird{
+    position:absolute; width:22px; height:8px; opacity:0.55;
+    animation:jrFly 26s linear infinite; pointer-events:none;
+  }
+  .jr-bird::before, .jr-bird::after{
+    content:""; position:absolute; top:0; width:11px; height:2px; border-radius:1px;
+    background:#3a2c1c;
+  }
+  .jr-bird::before{ left:0; transform:rotate(18deg); }
+  .jr-bird::after{ right:0; transform:rotate(-18deg); }
+  @keyframes jrFly{
+    from{ transform:translateX(-40px) translateY(0); }
+    50%{ transform:translateX(calc(50vw - 40px)) translateY(-16px); }
+    to{ transform:translateX(calc(100vw - 8vw)) translateY(4px); }
+  }
+  /* 结束前的信笺回响（竖排正文，情感落点） */
+  .jr-echo{
+
+        font-family:var(--f-hand);   /* 二四八轮：信笺回响（竖排批信正文）归手写体 */    position:absolute; right:9%; top:50%; transform:translateY(-50%);
+    writing-mode:vertical-rl; font-size:14px; letter-spacing:5px; line-height:2.4;
+    color:#4a3826; z-index:5; opacity:0; transition:opacity 2.2s ease;
+    max-height:60vh; pointer-events:none;
+  }
+  .jr-echo.on{ opacity:0.92; }
+
+  /* —— 手机：海图 + 时间轴右列改上下堆叠（一四五轮晚：era 独屏已删，
+     纵轴几何由 .jr-era-col 全视口接管，这里只管堆叠方向与尺寸）—— */  @media (max-width:768px){
+    .jr-era-sub{ margin-bottom:2.5vh; }
+    /* ⭐本轮：地图铺满整屏，窄屏也保持「时间轴浮层在地图右缘」而非退回下方纵排 */
+    .jr-map-zone{ width:100%; height:100%; }
+    .jr-era-col{ position:absolute; right:1.5%; width:120px; height:78%; transform:translate(0,-50%); top:auto; bottom:5vh; }
+    .jr-era-col.tl-in{ transform:translate(0,-50%); }
+    .jr-caption{ margin-top:2.5vh; min-height:110px; }
+    .jr-cap-text{ font-size:var(--fs-body); letter-spacing:2px; padding:0 7vw; }   /* 九十一轮：删手机 -1px 覆盖，统一归正文 token */
+    /* ②~⑦ 手机适配 */
+    .jr-mapwrap{ width:100%; height:100%; }
+    .jr-port{ font-size:10px; width:44px; height:30px; margin:-15px 0 0 -22px; }
+    /* 八十三轮四：窄屏回退单列（视频位→信纸→选项），覆盖桌面 grid */
+    .jr-desk{ display:flex; flex-direction:column; gap:3vh; margin-top:2vh; }
+    .jr-videoph{ min-height:140px; width:100%; }
+    .jr-letter{ width:150px; height:220px; padding:12px 10px; justify-self:auto; }
+    .jr-letter .ll-addr{ font-size:10px; letter-spacing:2px; }
+    .jr-letter .ll-to{ font-size:11px; letter-spacing:3px; margin-top:6px; }
+    .jr-letter .ll-money{ width:22px; font-size:9px; letter-spacing:2px; right:8px; top:10px; }
+    .jr-letter .ll-stamp{ width:48px; height:48px; font-size:7px; left:8px; bottom:10px; }
+    .jr-cards{ max-width:88vw; gap:8px; }
+    .jr-stage{ padding:56px 6vw 30px; }
+    .jr-card{ width:auto; height:136px; }
+    .jr-card .cq{ font-size:9px; letter-spacing:1px; top:7px; }
+    .jr-card .cv{ font-size:10px; letter-spacing:0.5px; padding-top:6px; }
+    .jr-card .cs{ display:none; }
+    .jr-echo{ display:none; }
+    .jr-seal-bg{ width:110px; height:110px; font-size:42px; right:6%; top:10%; }
+  }
+  
+  .jr-port.film-beacon{width:64px;height:64px;margin:-32px 0 0 -32px;color:#a62323;z-index:5;border-radius:50%;transition:opacity .28s ease;}
+  .film-beacon::before{background:#c72929;box-shadow:0 0 15px #d73939;animation:filmPulse 1.9s ease-out infinite;}
+  .film-beacon::after{content:"";position:absolute;left:50%;top:50%;width:12px;height:12px;border:1px solid #d93c35;border-radius:50%;transform:translate(-50%,-50%);animation:filmRing 1.9s ease-out infinite;}
+  @keyframes filmPulse{50%{box-shadow:0 0 26px 9px #d7393966;}}
+  @keyframes filmRing{to{transform:translate(-50%,-50%) scale(5.5);opacity:0;}}
+  #jrFilm{position:fixed;inset:0;z-index:20000;}
+  #jrFilm[hidden],#jrFilm [hidden],#jrMapBack[hidden],#jrMapCue[hidden]{display:none!important;}
+  #jrFilm video{visibility:hidden;}
+  #jrFilm.playing video{visibility:visible;}
+  #jrFilm::after{content:"";position:absolute;inset:0;z-index:5;background:#000;opacity:0;pointer-events:none;transition:opacity .36s ease-out;}
+  #jrFilm.film-fading::after{opacity:1;}
+  /* ⭐2026-12-10：点「播放影片」后的黑场幕——先淡入压黑、静候约 1s 再起播，
+     起来后（video 真正 playing）再淡出露出画面。淡入比淡出略慢，起手更有「沉下去」的呼吸感。 */
+  #jrFilm.film-curtain::after{opacity:1;transition:opacity .5s ease-in;}
+  #jpLetterDesk.film-reveal[open]{animation:filmDeskReveal .54s ease-out both;}
+  #jpLetterDesk.film-reveal[open]::backdrop{animation:filmBackdropReveal .54s ease-out both;}
+  @keyframes filmDeskReveal{from{opacity:0;}to{opacity:1;}}
+  @keyframes filmBackdropReveal{from{background-color:#000;}}
+  @media (prefers-reduced-motion:reduce){
+    #jrFilm::after{transition:none;}
+    #jpLetterDesk.film-reveal[open],#jpLetterDesk.film-reveal[open]::backdrop{animation:none;}
+  }
+  .jr-film-return,.jr-film-play{position:absolute;z-index:2;cursor:pointer;}
+  .jr-film-return{right:24px;top:24px;}
+  .jr-film-play{top:50%;left:50%;transform:translate(-50%,-50%);}
+  .jr-film-status{position:absolute;z-index:2;bottom:64px;left:50%;transform:translateX(-50%);width:max-content;max-width:85vw;margin:0;text-align:center;color:#fff6e2;background:#32251d;padding:8px 14px;border-radius:2px;}
+  .jr-film-status:empty{display:none;}
+  body.film-playing *,body.film-playing *::before,body.film-playing *::after{animation-play-state:paused!important;}
+
+  .jr-iv .era-label{position:absolute;left:50%;top:-26px;transform:translateX(-50%);white-space:nowrap;color:#755a35;font-size:14px;letter-spacing:2px;pointer-events:none;}
+  .jr-iv:nth-child(even){background:rgba(118,82,39,.08);}
+  .jr-iv.active{background:rgba(155,66,35,.18);}
+  </style>
+<style id="qiaopi-design-polish">
+/* Hallmark audit + Impeccable polish + taste-skill: preserve the supplied heritage visual identity. */
+/* Critique: invisible period labels and low-contrast navigation obscured the actual chronology. */
+:root{
+ --qp-ink:#302b23;--qp-muted:#655d4e;--qp-paper:#eee5d1;--qp-sheet:rgba(246,239,222,.97);
+ --qp-rule:#b7a788;--qp-rule-soft:rgba(116,96,63,.20);--qp-seal:#923a30;
+ --qp-tint:rgba(146,58,48,.09);--qp-shadow:0 16px 48px rgba(42,32,18,.17);
+ --qp-focus:#923a30;--qp-display:var(--f-hand);--qp-body:var(--f-body, "SimSun",serif);
+ --qp-button-ink:#f7f0df;--qp-dark:#362f25;--qp-warm-light:#eadcc1;
+}
+html,body{overflow-x:clip;}
+::selection{background:var(--qp-seal);color:var(--qp-button-ink);}
+button:focus-visible,a:focus-visible,[tabindex]:focus-visible{outline:2px solid var(--qp-focus);outline-offset:5px;}
+#jrEraCol{
+ width:min(1080px,calc(100% - 96px));padding:28px 32px 28px;box-sizing:border-box;
+ background:var(--qp-sheet);border-top:1px solid var(--qp-rule);border-bottom:1px solid var(--qp-rule);
+ box-shadow:none;color:var(--qp-ink);
+}
+#jrEraCol.tl-in{opacity:1;}
+#jrEraCol .jr-tl-track{height:128px;}
+#jrEraCol .jr-iv{top:0;bottom:14px;overflow:visible;border-left:1px solid var(--qp-rule-soft);border-right:0;opacity:1;background:transparent;}
+#jrEraCol .jr-iv:last-of-type{border-right:1px solid var(--qp-rule-soft);}
+#jrEraCol .jr-iv.active{background:var(--qp-tint);}
+#jrEraCol .era-label{top:13px;font-family:var(--qp-body);font-size:14px;line-height:1.5;letter-spacing:0;color:var(--qp-muted);}
+#jrEraCol .jr-iv.active .era-label{color:var(--qp-seal);}
+#jrEraCol .jr-tl-line{background:var(--qp-rule);height:1px;}
+#jrEraCol .jr-tick .yr{font-size:19px;letter-spacing:1px;color:var(--qp-ink);}
+#jrEraCol .jr-tl-cursor{border-color:var(--qp-seal);}
+#jrEraCol .jr-caption{min-height:108px;margin:20px 4% 0;display:grid;grid-template-columns:220px minmax(0,1fr);column-gap:24px;align-content:center;text-align:left;pointer-events:none;}
+#jrEraCol .jr-cap-year{grid-row:1 / 3;margin:0;font-family:var(--qp-display);font-size:38px;font-weight:400;line-height:1.35;letter-spacing:1px;text-indent:0;color:var(--qp-seal);align-self:center;}
+#jrEraCol .jr-cap-year:empty{display:none;}
+#jrEraCol .jr-cap-text{font-size:17px;line-height:1.85;letter-spacing:0;color:var(--qp-ink);max-width:48ch;}
+#jrEraCol .jr-cap-sub{font-size:14px;line-height:1.7;letter-spacing:0;color:var(--qp-muted);margin-top:8px;}
+#jrEraCol .jr-cap-year:empty + .jr-cap-text{grid-column:1 / -1;text-align:center;justify-self:center;}
+#jrNext2{position:fixed;z-index:8;bottom:6vh;left:50%;margin:0;min-height:48px;padding:16px 36px;transform:translateX(-50%);background:var(--qp-dark);border:0;color:var(--qp-button-ink);font-family:var(--qp-body);font-size:16px;line-height:1.4;letter-spacing:1px;text-indent:0;border-radius:2px;}
+#jrNext2:hover{background:var(--qp-seal);}
+#jrNext2:active{transform:translateX(-50%) translateY(1px);}
+#journey-exit,.jr-film-return,.jr-film-play,#jrMapBack{min-height:44px;box-sizing:border-box;padding:12px 20px;color:var(--qp-ink);font-family:var(--qp-body);font-size:14px;letter-spacing:0;text-indent:0;line-height:1.5;}
+.jr-film-return,.jr-film-play{border:1px solid var(--qp-rule);background:var(--qp-sheet);}
+.jr-film-return:hover,.jr-film-play:hover{background:var(--qp-paper);border-color:var(--qp-ink);}
+#journey-exit,#jrMapBack{border:0;background:none;cursor:pointer;}
+#journey-exit:hover,#jrMapBack:hover{text-decoration:underline;text-underline-offset:4px;}
+.jr-port .pn{font-family:var(--qp-body);font-size:16px;letter-spacing:0;color:var(--qp-ink);background:var(--qp-sheet);padding:4px 8px;border-radius:2px;}
+.jr-port.film-beacon .pn{font-size:18px;color:var(--qp-seal);text-shadow:none;top:calc(50% + 16px);}
+.jr-era-sub{max-width:60ch;margin-inline:auto;line-height:1.8;letter-spacing:0;color:var(--qp-muted);}
+.jr-card:focus-visible{outline:2px solid var(--qp-focus);outline-offset:5px;}
+.jr-card .cq{font-family:var(--qp-body);letter-spacing:0;line-height:1.5;}
+.jr-card .cv{line-height:1.65;}
+.jr-next{min-height:48px;}
+@media(max-width:768px){
+ #jrEraCol{width:calc(100% - 32px);padding:20px 12px 24px;left:50%;right:auto;top:50%;bottom:auto;height:auto;transform:translate(-50%,-50%);}
+ #jrEraCol.tl-in{transform:translate(-50%,-50%);}
+ #jrEraCol.tl-out{transform:translate(-50%,-50%) translateY(16px);}
+ #jrEraCol .jr-tl-track{height:118px;}
+ #jrEraCol .era-label{font-size:11px;top:12px;}
+ #jrEraCol .jr-tick .yr{font-size:15px;letter-spacing:0;}
+ #jrEraCol .jr-caption{display:block;min-height:154px;margin:12px 12px 0;text-align:left;}
+ #jrEraCol .jr-cap-year{font-size:30px;margin-bottom:12px;}
+ #jrEraCol .jr-cap-text{padding:0;font-size:15px;line-height:1.75;}
+ #jrEraCol .jr-cap-sub{font-size:13px;}
+ #jrNext2{bottom:max(24px,env(safe-area-inset-bottom));min-width:148px;}
+ .jr-journey-actions,.jr-film-return{top:16px;right:16px;}
+ .jr-port .pn{font-size:14px;}
+ .jr-desk{width:100%;max-width:100%;}
+ .jr-cards{gap:12px;}
+}
+@media(prefers-reduced-motion:reduce){
+ #jrEraCol,#jrEraCol *,.jr-port::before,.jr-port::after{animation:none!important;transition:none!important;}
+ #jrEraCol .jr-cap-year,#jrEraCol .jr-cap-text,#jrEraCol .jr-cap-sub{opacity:1!important;filter:none!important;transform:none!important;}
+}
+
+</style>
+<style id="qiaopi-map-overlay">
+#space-canvas{transition:filter .45s ease;}
+#jrEraCol{
+  background:radial-gradient(ellipse at 50% 46%,#f8efdacb 0%,#f8efdaa6 52%,#f8efda00 76%);
+  border:0;box-shadow:none;
+}
+#jrEraCol .jr-iv{border:0;background:none;}
+#jrEraCol .jr-iv.active{background:linear-gradient(#8e382ec7,#8e382ec7) center calc(50% + 6px)/100% 2px no-repeat;}
+#jrEraCol .era-label{display:none;}
+#jrEraCol .jr-tl-line{left:4%;right:4%;height:2px;background:#725335;}
+#jrEraCol .jr-tl-line::after{mask:none;-webkit-mask:none;background:repeating-linear-gradient(90deg,#7253358c 0 1px,transparent 1px 26px);}
+#jrEraCol .jr-tick::before{content:"";position:absolute;top:-7px;left:-1px;width:2px;height:14px;background:#725335;}
+#jrEraCol .jr-tick .yr{top:14px;font:600 15px/1.4 var(--qp-body);letter-spacing:0;font-variant-numeric:tabular-nums;}
+#jrEraCol .jr-tl-cursor{transition:left .36s cubic-bezier(.22,.68,.28,1);height:48px;margin-top:-24px;}
+#jrTimeline.dragging .jr-tl-cursor,#jrTimeline.hovering .jr-tl-cursor{transition:none;}
+.jr-story-year{
+  position:absolute;z-index:4;top:50%;left:calc(4% + var(--f)*92%);transform:translate(-50%,-100%);
+  min-width:44px;min-height:46px;padding:0 3px 8px;border:0;background:none;color:var(--qp-seal);
+  font:600 17px/1.1 var(--qp-body);font-variant-numeric:tabular-nums;cursor:pointer;white-space:nowrap;
+}
+.jr-story-year::after{
+  content:"";position:absolute;bottom:0;left:50%;transform:translate(-50%,50%);box-sizing:border-box;
+  width:8px;height:8px;border:1px solid currentColor;border-radius:50%;background:currentColor;
+  box-shadow:0 0 0 2px #f4e9d1;
+}
+.jr-story-year span{display:block;margin-top:3px;font-size:13px;}
+.jr-story-year:focus-visible{
+  outline:none;text-decoration:underline;text-decoration-thickness:2px;text-underline-offset:4px;
+}
+.jr-story-year:focus-visible::after{
+  width:12px;height:12px;background:#f4e9d1;
+}
+@media(hover:hover) and (pointer:fine){
+  .jr-story-year:hover{text-decoration:underline;text-underline-offset:4px;}
+  .jr-story-year:hover::after{width:12px;height:12px;background:#f4e9d1;}
+}
+.jr-story-year[aria-pressed="true"]{color:#842a22;font-weight:700;}
+.jr-story-year[aria-pressed="true"]::after{
+  width:10px;height:10px;background:currentColor;outline:1px solid currentColor;outline-offset:2px;
+}
+#jrTimeline.has-sel:not(.dragging,.hovering):has(.jr-story-year[aria-pressed="true"]) .jr-tl-cursor{opacity:0;}
+@media(prefers-reduced-motion:no-preference){
+  .jr-story-year::after{transition:width .14s ease-out,height .14s ease-out,background-color .14s ease-out;}
+}
+@media(forced-colors:active){
+  .jr-story-year:focus-visible{outline:2px solid Highlight;outline-offset:0;}
+}
+#jrEraCol .jr-cap-year,#jrEraCol .jr-cap-text,#jrEraCol .jr-cap-sub{filter:none!important;}
+#jrMapCue{
+  position:absolute;z-index:4;bottom:9vh;left:50%;transform:translateX(-50%);
+  width:max-content;max-width:calc(100% - 40px);box-sizing:border-box;padding:10px 20px;text-align:center;
+  background:var(--qp-sheet);color:var(--qp-ink);border:1px solid var(--qp-rule);
+  font:15px/1.65 var(--qp-body);pointer-events:none;
+}
+#jrRegion.has-confirm #jrMapCue{bottom:calc(6vh + 60px);}
+@media(max-width:768px){
+  #jrEraCol .jr-tick .yr{font-size:12px;}
+  .jr-story-year{font-size:14px;}
+  .jr-story-year span{font-size:11px;}
+}
+@media(prefers-reduced-motion:reduce){
+  #space-canvas,#jrEraCol .jr-tl-cursor{transition:none;}
+}
+</style>
+  <link rel="stylesheet" href="qiaopi-exhibition.css">
+  <link rel="stylesheet" href="qiaopi-delivery.css">
+</head>
+<body>
+  <!-- ============ 第四部分：侨批传递交互体验（journey · 独立交互层，不滚动驱动） ============
+       阶段（长文本分镜计划，逐段实现）：intro → ①era 年代 → ②region 海外地图 →
+       ③scene 历史情境 → ④letter 信息整理 → complete → ⑤sea 跨海 → ⑥ship 行船 → ⑦home 抵达 → end。
+       本轮交付：框架 + intro + ①年代选择完整交互；② 起占位（jrNext 提示筹备中）。 -->
+  <div id="journey" aria-hidden="true">   <!-- 一一五轮四：#journey-entry 按钮已删（用户要求） -->
+    <div class="jr-age"></div>
+    <div class="jr-intro gone" id="jrIntro">
+      <div class="jr-seal-bg">批</div>
+      <div class="jr-intro-kicker">第四部分</div>
+      <div class="jr-intro-title">一封侨批的旅程</div>
+    </div>
+    <!-- ⭐⭐ 一四五轮晚：era 独立屏删除，时间轴+年代字幕并入海图屏。
+         ⭐⭐ 一四七轮（用户：时间轴直接出现在地图上，不要再出标题）：kicker/sub 已删，
+         #jrEraCol 改为叠在海图右缘的浮层（.jr-map-zone 相对定位锚），地图淡入完成后
+         过 3s 由 gotoStage 定时器加 .tl-in 进场。埠口全在图中部偏左（x≤0.58），
+         右缘浮层互不遮挡；年代+埠口都选中才点亮「继续」。 -->
+    <div class="jr-stage" id="jrRegion">
+      <div class="jr-map-zone">
+        <!-- ⭐ 本轮（用户②）：第二张地图（journey <img> 海图）已删除，海图改由 z-900 太空 canvas 担纲，
+             埠口/航线/罗盘由 JS 定位到该 canvas 地图的对应地理坐标，时间轴直接叠在本图上。 -->
+        <!-- 埠口由 JS 生成并定位到 canvas 地图坐标 -->
+      <div class="jp-atlas-pins" id="jpAtlasPins"></div>
+      <section class="jr-era-col" id="jrEraCol" aria-labelledby="jpIndexTitle" inert>
+        <header class="jp-index-header">
+          <h1 id="jpIndexTitle">影像故事</h1>
+          <p class="jp-index-dates">1885—1949</p>
+        </header>
+        <div class="jr-timeline" id="jrTimeline" tabindex="0" role="group" aria-label="选择年份">
+          <div class="jr-tl-track" id="jrTlTrack">
+            <div class="jr-tl-line"></div>
+            <div class="jr-tl-cursor" id="jrTlCursor"></div>
+            <!-- 四区间背景带 + 五处边界年份刻度由 JS 生成（1885–1949） -->
+          </div>
+        </div>
+        <div class="jr-caption jr-cap-compact" id="jrCaption">
+          <div class="jr-cap-year" id="jrCapYear"></div>
+          <div class="jr-cap-text" id="jrCapText">拖动时间游标，或点选一个年份</div>
+          <div class="jr-cap-sub" id="jrCapSub"></div>
+        </div>
+        <div class="jp-film-index" id="jpFilmIndex" aria-label="选择一部影片"></div>
+        <div class="jp-index-footer">
+          <span id="jpRouteNote" aria-live="polite" hidden></span>
+          <button id="jpLocateStory" class="jp-atlas-button" type="button" disabled>确认年份</button>
+        </div>
+      </section>
+      </div><!-- /jr-map-zone -->
+      <div id="jrMapCue" role="status" hidden></div>
+      <aside class="jp-port-story" id="jpPortStory" aria-labelledby="jpPortTitle" hidden>
+        <img alt="">
+        <h2 id="jpPortTitle"></h2>
+        <p class="jp-port-film-name"></p>
+        <p id="jpPortDestination"></p>
+        <button type="button" class="jp-atlas-button">播放影片 <span aria-hidden="true">▸</span></button>
+      </aside>
+      <button class="jr-next" id="jrNext2" disabled>确认年份</button>   <!-- ⭐ 本轮：第一态=确定时间；确定后变「进入故事」 -->
+    </div>
+    <!-- ③④ 历史情境 + 批信息整理 -->
+    <div class="jr-stage" id="jrScene">
+      <div class="jr-kicker" id="jrSceneKicker">第三阶段 · 整理这封批信</div>
+      <p class="jr-era-sub" id="jrSceneSub">桌上散着几张档案卡 · 把属于这封批信的信息挑出来</p>
+      <div class="jr-desk">
+        <!-- 八十三轮四：左大区留作史料影像位（后期放视频，先占位） -->
+        <figure class="jp-scene-figure">
+          <img id="jpScenePhoto" alt="">
+          <figcaption id="jpScenePlace"></figcaption>
+        </figure>
+        <div class="jr-letter" id="jrLetter">
+          <div class="ll-line"></div>
+          <div class="ll-body" id="llBody"></div>
+          <div class="ll-addr" id="llAddr"></div>
+          <div class="ll-to" id="llTo"></div>
+          <div class="ll-money" id="llMoney"></div>
+          <div class="ll-stamp" id="llStamp"></div>
+        </div>
+        <div class="jr-cards" id="jrCards"><!-- 档案卡由 JS 生成 --></div>
+      </div>
+      <div class="jr-hintline" id="jrHintline"></div>
+      <button class="jr-next" id="jrNext3" disabled>启 程 ▸</button>
+    </div>
+    <!-- ⑤⑥ 跨海 + 行船 -->
+    <div class="jr-stage" id="jrSea">
+      <div class="jr-kicker">第五阶段 · 跨海传递</div>
+      <p class="jr-era-sub">拖动小船 · 沿着航线驶向福建</p>
+      <div class="jr-mapwrap" id="jrSeaWrap">
+        <div class="jr-mapfocus">
+          <img src="images/worldmap-asia.webp" alt="亚洲航海图" loading="lazy" decoding="async">
+          <svg class="jr-routes" id="jrSeaSvg" viewBox="0 0 1080 608" preserveAspectRatio="none"></svg>
+        </div>
+      </div>
+      <div class="jr-sea-hint" id="jrSeaHint">航程刚开始 · 批批在船上</div>
+    </div>
+    <!-- ⑦ 抵达故乡 + 结束 -->
+    <div class="jr-stage" id="jrHome">
+      <div class="jr-kicker">终点 · 抵达故乡</div>
+      <div class="jr-home-scene" id="jrHomeScene"></div>
+      <div class="jr-echo" id="jrEcho"></div>
+      <div class="jr-end-title" id="jrEndTitle">一封银信，跨越山海。</div>
+      <div class="jr-end-sub" id="jrEndSub"></div>
+      <div class="jr-btnrow">
+        <button class="jr-again" id="jrAgain">再经历一次 ▸</button>
+      </div>
+    </div>
+    <div class="jr-journey-actions">
+      <button id="journey-exit" type="button">✕ 退出旅程</button>
+      <button id="jrMapBack" type="button" hidden>← 重选年份</button>
+    </div>
+  </div>
+  <div id="jrFilm" role="dialog" aria-modal="true" aria-label="故事影片" hidden>
+    <header class="jp-film-head">
+      <div>
+        <p class="jp-film-context"></p>
+        <h2 class="jp-film-title"></h2>
+      </div>
+      <button class="jr-film-return" type="button"><span aria-hidden="true">←</span> 返回地图</button>
+    </header>
+    <div class="jp-film-stage">
+      <video playsinline preload="metadata" disablepictureinpicture disableremoteplayback></video>
+      <button class="jr-film-play" type="button" hidden>点击播放</button>
+      <p class="jr-film-status" role="status"></p>
+    </div>
+    <div class="jp-film-controls" role="group" aria-label="影片播放控制">
+      <button class="jp-film-toggle" type="button">播放</button>
+      <input class="jp-film-seek" type="range" min="0" max="0" step="0.1" value="0" aria-label="播放进度" disabled>
+      <span class="jp-film-time" aria-hidden="true">00:00 / 00:00</span>
+      <button class="jp-film-audio" type="button">静音</button>
+      <button class="jp-film-full" type="button">全屏</button>
+    </div>
+  </div>
+
+  <dialog id="jpLetterDesk" aria-labelledby="jpLetterTitle">
+    <header class="jp-letter-header">
+      <div>
+        <p class="jp-letter-context"></p>
+        <h2 id="jpLetterTitle" tabindex="-1" autofocus>代写侨批</h2>
+      </div>
+      <button class="jp-letter-return" type="button">返回地图</button>
+    </header>
+    <div class="jp-letter-layout">
+      <aside class="jp-letter-story">
+        <img class="jp-letter-poster" alt="">
+      </aside>
+      <form autocomplete="off">
+        <ol class="jp-letter-progress" aria-label="代写进度"></ol>
+        <p class="jp-letter-sender"></p>
+        <h3 class="jp-task-title" tabindex="-1"></h3>
+        <div class="jp-letter-fields"></div>
+        <p class="jp-letter-feedback" role="status"></p>
+        <div class="jp-letter-actions">
+          <button class="jp-letter-back" type="button">上一步</button>
+          <button class="jp-atlas-button jp-letter-next" type="submit">核对并继续</button>
+        </div>
+      </form>
+    </div>
+    <section class="jp-letter-paper" aria-labelledby="jpLetterPaperTitle" hidden>
+      <div class="jp-paper-heading">
+        <h3 id="jpLetterPaperTitle" tabindex="-1">正在落笔</h3>
+        <p>从右往左逐列读信</p>
+        <button class="jp-letter-finish" type="button" hidden>直接查看全文</button>
+        <button class="jp-atlas-button jp-letter-send" type="button" hidden>封批寄出</button>
+      </div>
+      <div class="jp-paper-objects">
+        <figure class="jp-letter-envelope" lang="zh-Hant" aria-label="批封">
+          <div class="jp-envelope-inner">
+            <div class="jp-envelope-left"><span class="jp-envelope-money"></span><span class="jp-envelope-sender"></span></div>
+            <strong class="jp-envelope-recipient"></strong>
+            <span class="jp-envelope-reference"></span>
+          </div>
+          <figcaption>批封</figcaption>
+        </figure>
+        <figure class="jp-letter-sheet" lang="zh-Hant">
+          <div class="jp-letter-writing" role="img" tabindex="0"></div>
+          <figcaption>批笺</figcaption>
+        </figure>
+      </div>
+    </section>
+  </dialog>
+  <dialog id="jpDelivery" aria-label="侨批寄送">
+    <div class="jp-delivery-frame">
+      <div class="jp-delivery-shot jp-delivery-sea" data-shot="sea" aria-label="从船尾后上方观看侨批的海运航段" role="img" hidden>
+        <canvas class="jp-sea-gl" aria-hidden="true" hidden></canvas>
+        <p class="jp-sea-status" hidden>海路以剪影呈现 · 继续向家乡驶去。</p>
+        <div class="jp-sea-rain" aria-hidden="true"></div>
+      </div>
+      <div class="jp-delivery-shot jp-delivery-road" data-shot="road" hidden>
+        <div class="jp-delivery-landscape" aria-hidden="true">
+          <img style="--section:0" data-src="images/delivery/road/banana.webp" decoding="async" alt="">
+          <img style="--section:1" data-src="images/delivery/road/orchard.webp" decoding="async" alt="">
+          <img style="--section:2" data-src="images/delivery/road/river.webp" fetchpriority="low" decoding="async" alt="">
+          <img style="--section:3" data-src="images/delivery/road/willows.webp" fetchpriority="low" decoding="async" alt="">
+          <img style="--section:4" data-src="images/delivery/road/bamboo.webp" fetchpriority="low" decoding="async" alt="">
+          <img style="--section:5" data-src="images/delivery/road/fern.webp" fetchpriority="low" decoding="async" alt="">
+          <img style="--section:6" data-src="images/delivery/road/harvest.webp" fetchpriority="low" decoding="async" alt="">
+          <img style="--section:7" data-src="images/delivery/road/wheat.webp" fetchpriority="low" decoding="async" alt="">
+          <img style="--section:8" data-src="images/delivery/road/valley.webp" fetchpriority="low" decoding="async" alt="">
+          <img style="--section:9" data-src="images/delivery/road/cedars.webp" fetchpriority="low" decoding="async" alt="">
+          <img style="--section:10" data-src="images/delivery/road/persimmon.webp" fetchpriority="low" decoding="async" alt="">
+          <img style="--section:11" data-src="images/delivery/road/hamlet.webp" fetchpriority="low" decoding="async" alt="">
+          <img style="--section:12" data-src="images/delivery/road/tea.webp" fetchpriority="low" decoding="async" alt="">
+          <img style="--section:13" data-src="images/delivery/road/tea-stone.webp" fetchpriority="low" decoding="async" alt="">
+          <img style="--section:14" data-src="images/delivery/road/banyan.webp" fetchpriority="low" decoding="async" alt="">
+          <img style="--section:15" data-src="images/delivery/road/canal.webp" fetchpriority="low" decoding="async" alt="">
+        </div>
+        <div class="jp-road-tracks" aria-hidden="true" hidden></div>
+        <figure class="jp-rail-station" hidden>
+          <img width="1440" height="580" alt="">
+          <figcaption lang="zh-Hant">火車站</figcaption>
+        </figure>
+        <canvas class="jp-parked-train" data-asset="train" aria-hidden="true" hidden></canvas>
+        <div class="jp-road-signs" role="img" aria-label="沿路向右前进" hidden>
+          <div class="jp-road-sign"><span aria-hidden="true">→</span></div>
+          <div class="jp-road-sign"><span aria-hidden="true">→</span></div>
+        </div>
+        <div class="jp-delivery-approach" data-lane="cycle" hidden>
+          <div class="jp-delivery-family-group">
+            <img class="jp-delivery-home-relatives" alt="">
+            <img class="jp-delivery-taller-relative" alt="" aria-hidden="true" hidden>
+          </div>
+          <img class="jp-delivery-home-front" alt="">
+        </div>
+        <canvas class="jp-delivery-rider" role="img" aria-label="递送人骑自行车过村道"></canvas>
+        <img class="jp-delivery-relay" data-lane="cart" data-src="images/delivery/relay-bureau.webp" alt="侨批批局" hidden>
+        <p class="jp-road-bubble" role="status" aria-atomic="true" hidden><span class="jp-road-bubble-speaker"></span><span class="jp-road-bubble-text"></span></p>
+      </div>
+      <div class="jp-delivery-shot jp-delivery-handoff" data-shot="home" role="img" aria-label="递送人放手，家人接住侨批" hidden>
+        <img class="jp-delivery-family" alt="">
+        <svg class="jp-handoff-ink" viewBox="0 0 1480 833" preserveAspectRatio="xMidYMid slice" aria-hidden="true"><g></g></svg>
+      </div>
+      <div class="jp-delivery-shade" aria-hidden="true"></div>
+      <section class="jp-delivery-credits" aria-label="侨批的历史价值" hidden>
+        <figure class="jp-delivery-archive" hidden>
+          <img data-src="images/qiaopi-source/linweijue.webp" alt="林为珏书写的批笺，竖写墨字">
+          <figcaption>林为珏致颜那官的侨批</figcaption>
+        </figure>
+        <figure class="jp-delivery-archive" hidden>
+          <img data-src="images/qiaopi-evidence/O03-1.jpg" alt="黄开銌寄给黄开物的批封和批笺">
+          <figcaption>1921 年 · 黄开銌致黄开物的侨批</figcaption>
+        </figure>
+        <figure class="jp-delivery-archive" hidden>
+          <img data-src="images/qiaopi-source/yanwenchu.webp" alt="颜文初寄给母亲的批笺，纸上留有多道折痕">
+          <figcaption>颜文初致母亲的侨批</figcaption>
+        </figure>
+        <p class="jp-delivery-caption" aria-live="polite"></p>
+      </section>
+      <section class="jp-delivery-end" aria-label="展览结束" hidden>
+        <h3>侨批 · 银信</h3>
+        <div class="jp-delivery-end-actions">
+          <button class="jp-delivery-button jp-delivery-replay" type="button">重看寄送</button>
+          <button class="jp-delivery-button" type="button" data-delivery-close>返回故事地图</button>
+        </div>
+      </section>
+      <header class="jp-delivery-head">
+        <h2 class="jp-delivery-name" tabindex="-1">寄送侨批</h2>
+        <div class="jp-delivery-head-actions">
+          <button class="jp-delivery-button jp-delivery-sound" type="button" aria-pressed="true">关闭声音</button>
+          <button class="jp-delivery-button jp-delivery-skip" type="button">跳过动画 →</button>
+          <button class="jp-delivery-button jp-delivery-close" type="button" data-delivery-close>返回地图</button>
+        </div>
+        <p class="jp-delivery-context"></p>
+      </header>
+      <p class="jp-delivery-step" aria-live="polite"></p>
+      <span class="jp-sea-weather">晴天</span>
+      <div class="jp-sea-navigation" hidden>
+        <span class="jp-sea-compass" role="img" aria-label="指南针，红色针尖指向北方">
+          <span class="jp-sea-rose" aria-hidden="true"><b>北</b><i>东</i><i>南</i><i>西</i></span>
+        </span>
+        <span class="jp-sea-bearing" aria-label="航线方向"><span aria-hidden="true">↑</span> 航线</span>
+        <button type="button" class="jp-delivery-button jp-sea-recenter" title="R 键回正">回正视角</button>
+      </div>
+      <div class="jp-sea-mission" hidden>
+        <p>沿金色航线驶向港口，避开船只和礁石。</p>
+        <label for="jp-sea-damage">船体破损 <span class="jp-sea-damage-value">0%</span></label>
+        <meter id="jp-sea-damage" min="0" max="100" low="25" high="65" optimum="0" value="0"></meter>
+      </div>
+      <p class="jp-sea-route-notice" role="status"></p>
+      <section class="jp-sea-wreck" aria-labelledby="jp-sea-wreck-title" hidden>
+        <h3 id="jp-sea-wreck-title">船体已散架</h3>
+        <button class="jp-delivery-button" type="button">重新启航</button>
+      </section>
+      <p class="jp-delivery-subtitle" hidden></p>
+      <button class="jp-road-transfer" type="button" hidden>按 Enter 换乘自行车</button>
+      <div class="jp-delivery-controls">
+        <button class="jp-delivery-button jp-delivery-pause" type="button">暂停</button>
+        <div class="jp-delivery-steer" role="group" aria-label="寄送方向控制">
+          <button type="button" data-drive="a" aria-label="向左">A <span>←</span></button>
+          <button type="button" data-drive="w" aria-label="前进">W <span>↑</span></button>
+          <button type="button" data-drive="s" aria-label="后退">S <span>↓</span></button>
+          <button type="button" data-drive="d" aria-label="向右">D <span>→</span></button>
+        </div>
+      </div>
+      <div class="jp-delivery-touch" role="group" aria-label="触屏行驶控制" hidden>
+        <div class="jp-touch-stick" role="group" aria-label="方向摇杆"><span aria-hidden="true"></span></div>
+        <button class="jp-touch-boost" type="button" aria-label="按住加速">加速</button>
+      </div>
+    </div>
+  </dialog>
+  <script src="qiaopi-delivery-waterfronts.js"></script>
+  <script src="qiaopi-delivery-coast.js"></script>
+  <script src="qiaopi-delivery-sea.js"></script>
+  <script src="qiaopi-delivery-road.js"></script>
+  <script src="qiaopi-delivery.js"></script>
+  <script src="qiaopi-letter.js"></script>
+
+  <script>
+  /* ==================== 第四部分：侨批传递交互体验（journey） ====================
+     独立交互层，不滚动驱动。与主逻辑通过 window 桥通信：
+       window.__journeyTick(bottom) —— 主 tick 贴底态变化时调用，控制入口显隐；
+       window.__journeyLocked()     —— 滚动锁查询（loader 锁同款约定）。
+     本轮交付：intro 拍 + ①年代选择（1885–1949 八节点时间轴：点选 / 拖动游标 / 墨迹字幕）。
+     ② 起阶段由 jrNext 占位提示，逐轮实现。
+     ⭐⭐ 一四五轮晚（用户：时间轴不要单独放置，放地图右边）：era 独立屏删除，
+     时间轴并入 jrRegion 右列（#jrEraCol），地图淡入完成 3s 后 .tl-in 进场；
+     年代+埠口双选齐才点亮 jrNext2（jrNext / var jrEra 已删）。 */
+  (function(){
+    'use strict';
+    var body = document.body;
+    var journey  = document.getElementById('journey');   /* 一一五轮四：#journey-entry 已删，var entry 摘除 */
+    var jrIntro  = document.getElementById('jrIntro');
+    var timeline = document.getElementById('jrTimeline');
+    var track    = document.getElementById('jrTlTrack');
+    var cursor   = document.getElementById('jrTlCursor');
+    var caption  = document.getElementById('jrCaption');
+    var capYear  = document.getElementById('jrCapYear');
+    var capText  = document.getElementById('jrCapText');
+    var eraCol   = document.getElementById('jrEraCol');   /* ⭐一四五轮晚：时间轴右列（进场动画闸） */
+    var exitBtn = document.getElementById('journey-exit');
+    var mapZone = document.querySelector('#jrRegion .jr-map-zone');
+    var mapBack = document.getElementById('jrMapBack');
+    var mapCue = document.getElementById('jrMapCue');
+    var nextButton = document.getElementById('jrNext2');
+    var reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+    // —— 年代区间：四区间（克制概括性表述，不使用未经核实的具体数字）——
+    var YEAR_MIN = 1885, YEAR_MAX = 1949;
+    var INTERVALS = [
+      { from:1885, to:1910, t:'晚清至民初，福建侨批开始形成较为明确的传递体系。', s:'一封封批信，从此有了回家的路。' },
+      { from:1910, to:1925, t:'下南洋的人一年多过一年，侨批成了千万家庭的生计所系。', s:'漂泊的人把汗水折成银元，寄回家中。' },
+      { from:1925, to:1937, t:'银信汇路日益通畅，一封批信连接着两端最深的牵挂。', s:'批信一来一回，家的灯火就一直亮着。' },
+      { from:1937, to:1949, t:'抗战爆发与战后复员，批路屡遭阻断又艰难恢复，民间批局仍在设法传递。', s:'烽火与离散之间，那一点墨迹就是平安本身。' }
+    ];
+    // f∈[0,1] ⇄ 年份（1885–1949 线性）；任意位置都对应一个精确年份
+    function yearFromF(f){ return Math.max(YEAR_MIN, Math.min(YEAR_MAX, Math.round(YEAR_MIN + f * (YEAR_MAX - YEAR_MIN)))); }
+    function fFromYear(y){ return (y - YEAR_MIN) / (YEAR_MAX - YEAR_MIN); }
+    function intervalOfYear(y){ for(var i=0;i<INTERVALS.length;i++){ if(i === INTERVALS.length - 1 || y < INTERVALS[i].to) return i; } return INTERVALS.length - 1; }
+
+    var active = false, selYear = -1, selFilm = null, curInterval = -1, selPort = -1, curStageIdx = -1, introTimers = [];
+    // ⭐ 本轮（用户③）：海图屏两段式流程——'time'=选时间（确定按钮）→ 'port'=选埠口（继续按钮）
+    var regionPhase = 'time';
+
+    function locked(){ return body.classList.contains('journey-active'); }
+    window.__journeyLocked = locked;
+
+    // —— 民国海图调色管线（第七十四轮五；⭐一一五轮二退役改直通，见函数体内注释）——
+    // 旧流程：worldmap-asia.png 原图是深蓝海洋/军绿陆地的现代地图，加载后像素级重映射成
+    //   泛黄纸底民国海图。该运行时调色在 file:// 下因 canvas 污染静默失效（用户看到深蓝原图），
+    //   且新图已在离线渲染管线直接产出成品民国纸底风 ⇒ 直通原图，接口不变。
+    if(!window.__agedChart){
+      window.__agedChart = function(){
+        if(window.__agedChartP) return window.__agedChartP;
+        /* ⭐ 一一五轮二：调色管线退役改直通。两个根因：
+           ① file:// 打开时 canvas 被 cross-origin 污染，getImageData 抛 SecurityError
+              ⇒ Promise 永不 resolve ⇒ 用户永远看到未调色的深蓝原图（用户报「色差太大」的真身）；
+           ② 新 worldmap-asia.png 已在离线渲染管线直接产出「民国纸底海图」成品
+              （Natural Earth 50m 高精度 + 纸底海洋/茶色陆地/墨线界线/细经纬网，
+              _probe_out/_render_map.py），运行时无需再调色，再调反而毁图。
+           接口保持 Promise<string> 不变，太空段与 .jr-mapwrap 消费方零改动。 */
+        window.__agedChartP = Promise.resolve('images/worldmap-asia.webp');
+        return window.__agedChartP;
+      };
+      window.__agedChart().then(function(url){
+        document.querySelectorAll('.jr-mapwrap img').forEach(function(im){ im.src = url; });
+      });
+    }
+
+    // —— 氛围：漂浮墨尘（一次生成 26 枚，常驻循环）——
+    (function(){
+      var frag = document.createDocumentFragment();
+      for(var i = 0; i < 26; i++){
+        var m = document.createElement('span');
+        m.className = 'jr-mote';
+        m.style.left = (Math.random() * 100).toFixed(1) + '%';
+        m.style.setProperty('--mx', ((Math.random() * 60 - 30)).toFixed(0) + 'px');
+        m.style.setProperty('--mo', (0.2 + Math.random() * 0.4).toFixed(2));
+        m.style.animationDuration = (14 + Math.random() * 16).toFixed(1) + 's';
+        m.style.animationDelay = (-Math.random() * 20).toFixed(1) + 's';
+        var s = 2 + Math.random() * 3;
+        m.style.width = s.toFixed(1) + 'px'; m.style.height = s.toFixed(1) + 'px';
+        frag.appendChild(m);
+      }
+      journey.appendChild(frag);
+    })();
+
+    // —— 四区间背景带 + 五处边界年份刻度（由 JS 生成；游标在任意位置均对应精确年份）——
+    var ivEls = INTERVALS.map(function(iv, i){
+      var el = document.createElement('div');
+      el.className = 'jr-iv';
+      el.style.setProperty('--f0', fFromYear(iv.from).toFixed(4));
+      el.style.setProperty('--f1', fFromYear(iv.to).toFixed(4));
+      el.innerHTML = '<span class="era-label">第' + ['一','二','三','四'][i] + '时期</span>';
+      track.appendChild(el);
+      return el;
+    });
+    [YEAR_MIN, 1910, 1925, 1937, YEAR_MAX].forEach(function(y){
+      var el = document.createElement('div');
+      el.className = 'jr-tick';
+      el.style.setProperty('--f', fFromYear(y).toFixed(4));
+      el.innerHTML = '<span class="yr">' + y + '</span>';
+      track.appendChild(el);
+    });
+
+    var FILMS = {
+      1890:{port:'马尼拉', location:'菲律宾 · 马尼拉', title:'这是救命的钱', src:'videos/manila-1890-0222-web.mp4', poster:'images/film-posters/manila.webp', cover:'images/film-posters/manila-harbor.webp'},
+      1900:{port:'曼谷', location:'暹罗 · 曼谷', title:'先备着', src:'videos/bangkok-1900-0111-web.mp4', poster:'images/film-posters/bangkok.webp', cover:'images/film-posters/bangkok-1900-wharf.webp'},
+      1910:{port:'新加坡', location:'新加坡', title:'别把我女儿送人', src:'videos/singapore-1910-0444-1208.mp4', poster:'images/film-posters/street-singapore.webp'},
+      1920:{port:'海防', location:'越南 · 海防', title:'孝布您替我备', src:'videos/haiphong-1920-0888-1208.mp4', poster:'images/film-posters/street-haiphong.webp'},
+      1930:{port:'曼谷', location:'暹罗 · 曼谷', title:'让娘在族里抬得起头', src:'videos/bangkok-1930-0666-1208.mp4', poster:'images/film-posters/street-bangkok.webp'},
+      1938:{port:'仰光', location:'缅甸 · 仰光', title:'这十块是阿良的', src:'videos/rangoon-1938-0333-1208.mp4', poster:'images/film-posters/rangoon.webp', cover:'images/film-posters/street-rangoon.webp'},
+      'kuala-lumpur-1930':{year:1930, port:'吉隆坡', location:'马来亚 · 吉隆坡', title:'矿上出事，我好好的', src:'videos/kuala-lumpur-1930-0555-web.mp4', poster:'images/film-posters/street-kuala-lumpur.webp'},
+      'penang-1938':{year:1938, port:'槟城', location:'马来亚 · 槟城', title:'只说雨季活少', src:'videos/penang-1938-0777-1208.mp4', poster:'images/film-posters/street-penang.webp'}
+    };
+    var yearButtons = Object.keys(FILMS).filter(function(id){ return !FILMS[id].year; }).map(function(year){
+      var button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'jr-story-year';
+      button.style.setProperty('--f', fFromYear(+year).toFixed(4));
+      button.innerHTML = year + '<span>' + FILMS[year].port + '</span>';
+      button.setAttribute('aria-pressed', 'false');
+      button.addEventListener('click', function(){
+        selectF(fFromYear(+year));
+        if(window.__sfx) window.__sfx.tick();
+      });
+      track.appendChild(button);
+      return button;
+    });
+
+    var filmIndex = document.getElementById('jpFilmIndex');
+    var locateStory = document.getElementById('jpLocateStory');
+    var portStory = document.getElementById('jpPortStory');
+    var portPlay = portStory.querySelector('button');
+    var atlasPinGroup = document.getElementById('jpAtlasPins');
+    var atlasPins = [];
+    var storyRows = Object.keys(FILMS).sort(function(a, b){
+      return (FILMS[a].year || +a) - (FILMS[b].year || +b);
+    }).map(function(id){
+      var story = FILMS[id];
+      story.id = id;
+      var year = story.year || Number(id);
+      story.coverTitle = year + ' 年 · ' + story.location;
+      function selectStory(){
+        selectF(fFromYear(year), story);
+        if(window.__sfx) window.__sfx.tick();
+      }
+      var button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'jp-index-item';
+      button.dataset.year = year;
+      button.dataset.film = id;
+      button.setAttribute('aria-pressed', 'false');
+      var poster = document.createElement('img');
+      poster.src = story.cover || story.poster;
+      poster.alt = '';
+      var labels = document.createElement('span');
+      var title = document.createElement('strong');
+      title.textContent = story.coverTitle;
+      var meta = document.createElement('small');
+      meta.textContent = '《' + story.title + '》';
+      labels.append(title, meta);
+      var arrow = document.createElement('span');
+      arrow.className = 'jp-index-arrow';
+      arrow.setAttribute('aria-hidden', 'true');
+      arrow.textContent = '→';
+      button.append(poster, labels, arrow);
+      button.addEventListener('click', selectStory);
+      filmIndex.appendChild(button);
+      var pin = document.createElement('button');
+      pin.type = 'button';
+      pin.className = 'jp-atlas-pin';
+      pin.textContent = story.port === '曼谷' ? story.port + ' · ' + year : story.port;
+      if(id === '1930') pin.classList.add('jp-atlas-pin-secondary');
+      pin.dataset.year = year;
+      pin.dataset.film = id;
+      pin.setAttribute('aria-label', year + ' 年 · ' + story.port);
+      pin.setAttribute('aria-pressed', 'false');
+      pin.addEventListener('click', selectStory);
+      atlasPins.push(pin);
+      atlasPinGroup.appendChild(pin);
+      return button;
+    });
+    locateStory.addEventListener('click', confirmTime);
+    portPlay.addEventListener('click', startFilm);
+
+    function setCursorF(f){
+      cursor.style.setProperty('--f', f.toFixed(4));
+    }
+
+    // —— 字幕：墨迹显现（重置 → reflow → 播放动画类）——
+    function showCaption(year, text){
+      caption.classList.remove('jr-cap-anim');
+      capYear.textContent = year;
+      capText.textContent = text;
+      void caption.offsetWidth;
+      caption.classList.add('jr-cap-anim');
+    }
+
+    // ⭐ 本轮：以「精确年份」为选择单位——f∈[0,1] 直接换算年份，任意位置（不限于节点）都有效
+    function selectF(f, story){
+      f = Math.max(0, Math.min(1, f));
+      var y = yearFromF(f);
+      // ⭐ 1890 马尼拉视频接入：晚清区间不再一律归 1900。
+      //   旧规则把 1885–1909 全部吸附到 1900（曼谷），1890 永远选不到；
+      //   现按 1895 分界吸附到 1890（马尼拉·蔡文彬）或 1900（曼谷·陈阿水），两者都可选。
+      // ⭐2026-12-10（修拖动跳格）：吸附只决定「选哪部影片」(y)，不再回写游标 f。
+      //   旧代码 f=fFromYear(y) 会在松手瞬间把跟手的游标瞬移到 1890/1900 刻度 = 拖动跳格；
+      //   且 pointermove 的悬停竖针仍跟手，二者错位更明显。现在 f 保持指针真实位置，
+      //   y 只用于选片/字幕，游标从拖动到松手连续贴手，不再跳。
+      if(y >= 1885 && y < 1910){ y = (y < 1895 ? 1890 : 1900); }
+      var iv = intervalOfYear(y);
+      setCursorF(f);                                   // 游标精确贴位，不吸附
+      ivEls.forEach(function(el, j){ el.classList.toggle('active', j === iv); });
+      timeline.classList.add('has-sel');
+      selYear = y; selFilm = story || FILMS[y] || null; curInterval = iv;
+      updateYearButtons();
+      timeline.classList.remove('hovering');
+      var st = stageOfYear(y);
+      renderStage(st);       // 阶段（埠口）随年份联动
+      showCaption(String(y) + ' 年', INTERVALS[iv].t);
+      var cs = document.getElementById('jrCapSub');
+      cs.textContent = '—— ' + INTERVALS[iv].s;
+      // 与字幕一起重播墨迹动画
+      cs.style.animation = 'none'; void cs.offsetWidth;
+      cs.style.animation = 'jrInk 1.2s ease .6s forwards';
+      cs.style.opacity = '0'; cs.style.filter = 'blur(4px)';
+      updateRegionReady();
+    }
+    function updateYearButtons(){
+      yearButtons.forEach(function(button){
+        button.setAttribute('aria-pressed', parseInt(button.textContent, 10) === selYear);
+      });
+      storyRows.concat(atlasPins).forEach(function(button){
+        button.setAttribute('aria-pressed', FILMS[button.dataset.film] === selFilm);
+      });
+    }
+    function clearSel(){
+      selYear = -1; selFilm = null; curInterval = -1;
+      updateYearButtons();
+      timeline.classList.remove('has-sel');
+      ivEls.forEach(function(el){ el.classList.remove('active'); });
+      showCaption('', '点选影片，或拖动时间轴选择年份。');
+      document.getElementById('jrCapSub').textContent = '';
+      updateRegionReady();
+    }
+    // ⭐ 本轮（用户③）：按钮门槛改两段式——'time' 态只看 selYear（确定时间），'port' 态只看 selPort（继续）
+    function updateRegionReady(){
+      var n2 = document.getElementById('jrNext2');
+      var ok = (regionPhase === 'time') ? (selYear >= 0) : (selPort >= 0);
+      n2.classList.toggle('ready', ok);
+      n2.disabled = !ok;
+      locateStory.disabled = selYear < 0 || regionPhase !== 'time';
+      var story = selFilm;
+      var note = document.getElementById('jpRouteNote');
+      note.hidden = !story;
+      if(story) note.textContent = curHome.name + ' · ' + curHome.note;
+      locateStory.textContent = story ? '定位' + story.port + ' →' : '确认年份';
+    }
+
+    // —— 拖动游标：pointer 事件统一鼠标/触摸，松手吸附最近年份 ——
+    var dragging = false;
+    function fFromEvent(e){
+      var r = track.getBoundingClientRect();
+      var raw = (r.width >= r.height)
+        ? (e.clientX - r.left) / r.width
+        : (e.clientY - r.top) / r.height;
+      raw = Math.max(0, Math.min(1, raw));
+      // ⭐ 本轮（用户②）：反转 4% / 92% 内缩（轨道可视区 = 4%..96%），让游标严格贴住指针
+      var f = (raw - 0.04) / 0.92;
+      return Math.max(0, Math.min(1, f));
+    }
+    timeline.addEventListener('pointerdown', function(e){
+      if(e.button !== 0 || e.target.closest('.jr-story-year')) return;
+      dragging = true;
+      timeline.classList.add('dragging');
+      setCursorF(fFromEvent(e));
+      try{ timeline.setPointerCapture(e.pointerId); }catch(_e){}
+      e.preventDefault();
+    });
+    timeline.addEventListener('pointermove', function(e){
+      if(!dragging) return;
+      setCursorF(fFromEvent(e));
+    });
+    function endDrag(e){
+      if(!dragging) return;
+      dragging = false;
+      timeline.classList.remove('dragging');
+      selectF(fFromEvent(e));
+      if(window.__sfx) window.__sfx.tick();
+    }
+    timeline.addEventListener('pointerup', endDrag);
+    timeline.addEventListener('keydown', function(e){
+      if(e.target !== timeline) return;
+      var y = selYear >= 0 ? selYear : YEAR_MIN;
+      if(e.key === 'ArrowLeft') y -= y === 1900 ? 10 : y === 1910 ? 10 : 1;
+      else if(e.key === 'ArrowRight') y += y === 1890 || y === 1900 ? 10 : 1;
+      else if(e.key === 'Home') y = YEAR_MIN;
+      else if(e.key === 'End') y = YEAR_MAX;
+      else return;
+      e.preventDefault();
+      selectF(fFromYear(y));
+    });
+    timeline.addEventListener('pointercancel', function(){ dragging = false; timeline.classList.remove('dragging'); });
+
+    // —— 八十三轮二：时间轴悬停竖线 ——
+    // ⭐一四五轮晚：纸飞机光标随 era 独屏移除（地图屏要留系统光标点埠口）；
+    //   竖针只在指针悬于时间轴上时接管，离轴滑回选中节点。
+    journey.addEventListener('pointermove', function(e){
+      var regionOn = document.getElementById('jrRegion').classList.contains('show');
+      var overTl = !!(e.target.closest && e.target.closest('#jrTimeline'));
+      if(dragging) return;
+      if(!regionOn || !overTl || e.target.closest('.jr-story-year') || e.pointerType === 'touch'){
+        timeline.classList.remove('hovering');
+        if(selYear >= 0) setCursorF(fFromYear(selYear));
+        return;
+      }
+      timeline.classList.add('hovering');
+      // ⭐ 本轮：竖针跟手、不吸附任何节点——任意位置都对应一个精确年份
+      setCursorF(fFromEvent(e));
+    });
+
+    // —— 阶段状态机：region(含年代时间轴) → scene → sea → home ——
+    //    ⭐一四五轮晚：era 独屏并入 region，STAGES 摘除 jrEra。
+    var STAGES = ['jrRegion', 'jrScene', 'jrSea', 'jrHome'];
+    // ⭐⭐一四五轮晚：时间轴进场闸 —— 地图淡入（1s）完成后**再过 3s**（用户口径
+    //   「地图出现完了过三秒才出现」= gotoStage 起 1s+3s=4000ms）才给右列加 .tl-in：
+    //   滑入 + 轴线画出 + 珠串依次弹出。离开 region / 重开旅程都会清闸重排。
+    var tlTimer = 0;
+    function gotoStage(id, skipMapIn){
+      var wasRegion = document.getElementById('jrRegion').classList.contains('show');   // ⭐ 本轮：记录入参前状态，用于判定是否真的「从别的阶段进入海图屏」
+      STAGES.forEach(function(s){ document.getElementById(s).classList.toggle('show', s === id); });
+      mapBack.hidden = true;
+      timeline.classList.remove('hovering');
+      clearTimeout(tlTimer);
+      var mw = document.querySelector('#jrRegion .jr-mapwrap');
+      var mz = document.querySelector('#jrRegion .jr-map-zone');
+      if(mw) mw.classList.remove('dim');   // ⭐ 本轮：离开海图屏先复原海图清晰度
+      if(mz) mz.classList.remove('map-in', 'map-out', 'film-approach');   // ⭐ 本轮：离场复位（含选期确认的整体→局部），重进可重播
+      var mfReset = document.querySelector('#jrRegion .jr-mapfocus');
+      if(mfReset) mfReset.style.transformOrigin = '';   // ⭐ 本轮：还原入场焦点(60% 52%)，避免残留选期侨乡坐标
+      if(id === 'jrRegion'){
+        var msR = window.__mapState;
+        if(msR){ msR.regionActive = true; msR.routesOn = false; }   // ⭐ 本轮：海图屏激活；航线等「确定时间」后才画
+        mapCue.hidden = true;
+        document.getElementById('jrRegion').classList.remove('has-confirm');
+        if(mz) mz.classList.add('ports-off');   // ⭐ 本轮（用户③）：埠口先隐藏——确定时间、整体→局部后才冒出
+        regionPhase = 'time';   // ⭐ 本轮：重进海图屏回到第一态（选时间）
+        var n2r = document.getElementById('jrNext2');
+        n2r.textContent = '确认年份'; n2r.disabled = true; n2r.style.display = '';
+        n2r.classList.remove('ready');
+        eraCol.classList.remove('tl-in');
+        eraCol.classList.remove('tl-out');   // ⭐ 本轮：选期确认退场态清掉，重进重新等进场
+        // ⭐ 本轮：仅当「从其他阶段进入海图屏」才重播局部→整体；已在海图屏内重复调用不再重播，杜绝「又一份地图入场」
+        // ⭐ 本轮（C）：从太空段直达（skipMapIn=true）时跳过——局部→整体已在太空段由下滑完成，进旅程直接以整体态呈现，避免「再播一次局部→整体」
+        if(!wasRegion && mz && !skipMapIn){ void mz.offsetWidth; mz.classList.add('map-in'); }
+        tlTimer = setTimeout(function(){
+          eraCol.inert = false;
+          eraCol.classList.add('tl-in');
+          body.classList.add('jr-time-open');
+          showCaption('', '点选影片，或拖动时间轴选择年份。');   // ⭐ 本轮：删 1885–1949 字样；提示语按逗号折两行
+        }, 500);   // ⭐ 本轮（用户②）：局部→整体一结束时间轴紧跟出现，原 1700ms 像卡住等待
+      } else {
+        eraCol.inert = true;
+        eraCol.classList.remove('tl-in');
+        body.classList.remove('jr-time-open');
+        if(window.__mapState) window.__mapState.regionActive = false;  // ⭐ 本轮：离开海图屏，停画航线/罗盘
+        var sc2 = document.getElementById('space-canvas');
+        if(sc2) sc2.style.filter = '';
+      }
+    }
+
+    // Plate Carrée bounds shared by worldmap-asia-paths.js and the raster chart
+    // (see _probe_out/_render_map.py). Inputs are longitude east and latitude north.
+    function projectChart(lon, lat){
+      return {
+        x:(lon - 45.7492019821) / 130.5319889453,
+        y:(61.2033832400 - lat) / 71.9844509509
+      };
+    }
+    // City coordinates from GeoNames. Penang is anchored at George Town.
+    var OVERSEA = {
+      '马尼拉':{ lon:120.9822, lat:14.6042, vibe:'许多闽南人在这座港城落脚 · 批局里满是乡音' },
+      '曼谷':  { lon:100.50144, lat:13.75398, vibe:'湄南河畔的唐人街 · 一封批信连接着潮汕与闽南的灶火' },
+      '新加坡':{ lon:103.85007, lat:1.28967, vibe:'海峡尽头的转运大埠 · 无数批信从这里中转回家' },
+      '槟城':  { lon:100.33543, lat:5.41123, vibe:'码头上的苦力与店员 · 攒下的工钱都写在批面上' },
+      '海防':{lon:106.68345, lat:20.86481,vibe:'1920年 · 林阿福 · 孝布您替我备'},
+      '吉隆坡':{lon:101.68653, lat:3.14120,vibe:'1930年 · 刘阿坤 · 矿上出事，我好好的'},
+      '仰光':{lon:96.15611, lat:16.80528,vibe:'1938年 · 郑大头 · 这十块是阿良的'},
+      '巴城':  { lon:106.84513, lat:-6.21462, vibe:'千岛之国的侨居岁月 · 批信是最重的行囊' }
+    };
+    // 四时期与时间轴共用边界，精确故事年份只显示对应埠口。
+    var STAGE_PORTS = [
+      ['马尼拉','曼谷'], ['新加坡','海防'], ['吉隆坡','曼谷'], ['仰光','槟城']
+    ];
+    function stageOfYear(y){ return intervalOfYear(y); }
+    var portEls = [], curPorts = [];
+    // ⭐ 本轮（用户②）：埠口/航线改定位到 canvas 海图坐标（共享 __mapState 的 contain+缩放+焦点变换），
+    //   与 canvas 地图像素级对齐，杜绝「第二张地图坐标对不上」。
+    var curHome = null, curSelPort = -1, routeStarted = 0;
+    window.__getRegionRoutes = function(){
+      return {ports:curPorts, home:curHome, sel:curSelPort, started:routeStarted, still:reducedMotion,
+        preview:regionPhase === 'time' && Boolean(selFilm)};
+    };
+    window.__layoutRegionPorts = function(){
+      var ms = window.__mapState; if(!ms) return;
+      if(regionPhase === 'time' && !eraCol.inert && innerWidth > 720){
+        atlasPins.forEach(function(pin){
+          var port = OVERSEA[FILMS[pin.dataset.film].port];
+          var anchor = projectChart(port.lon, port.lat);
+          var point = ms.toScreen(anchor.x, anchor.y);
+          var labelOffset = pin.classList.contains('jp-atlas-pin-secondary') ? 34 : 0;
+          pin.style.transform = 'translate(' + (point.x - 7.5).toFixed(2) + 'px,' + (point.y - 17 + labelOffset).toFixed(2) + 'px)';
+        });
+      }
+      portEls.forEach(function(b){
+        if(!b || b._u == null) return;
+        var s = ms.toScreen(b._u, b._v);
+        b.style.left = s.x + 'px';
+        b.style.top = s.y + 'px';
+      });
+    };
+    function renderStage(eraIdx){
+      var names = selFilm ? [selFilm.port] : STAGE_PORTS[eraIdx];
+      portEls.forEach(function(b){ b.remove(); });
+      portEls = [];
+      curPorts = names.map(function(name){
+        var port = OVERSEA[name];
+        var voyage = qiaopiSeaRoute(name, selFilm && selFilm.id);
+        curHome = {name:voyage.name, note:voyage.note, ...projectChart(...voyage.point)};
+        return {name, ...projectChart(port.lon, port.lat), vibe:port.vibe,
+          route:voyage.waypoints.map(function(point){ return projectChart(...point); })};
+      });
+      routeStarted = performance.now();
+      // ⭐ 本轮（用户②）：埠口容器改为 canvas 海图坐标层 .jr-map-zone，按 canvas 地图地理坐标定位
+      var mz = document.querySelector('#jrRegion .jr-map-zone');
+      curPorts.forEach(function(p, i){
+        var b = document.createElement('button');
+        b.className = 'jr-port'; b.type = 'button';
+        b.setAttribute('aria-label', p.name);
+        b._u = p.x; b._v = p.y;   // ⭐ 本轮：存图像分数坐标，供 __layoutRegionPorts 映射到 canvas 屏幕坐标
+        b.innerHTML = '<span class="pn">' + p.name + '</span>';
+        b.addEventListener('click', function(){ selectPort(i); });
+        if(selFilm) b.classList.add('film-beacon');
+        if(mz) mz.appendChild(b); portEls.push(b);
+      });
+      selPort = -1; curSelPort = -1;   // 切阶段即重置埠口选择
+      curStageIdx = eraIdx;
+      if(window.__layoutRegionPorts) window.__layoutRegionPorts();
+      updateRegionReady();
+    }
+    renderStage(0);            // 初始默认展示第 0 阶段
+    function selectPort(i){
+      if(regionPhase !== 'port' || mapZone.classList.contains('ports-off')) return;
+      if(window.__sfx) window.__sfx.tick();
+      if(selFilm){ startFilm(); return; }
+      if(i === selPort) return;
+      selPort = i; curSelPort = i; routeStarted = performance.now();
+      portEls.forEach(function(b, j){ b.classList.toggle('sel', j === i); });
+      var port = curPorts[i];
+      mapCue.textContent = '从' + port.name + '寄出 · ' + port.vibe;
+      nextButton.style.display = '';
+      document.getElementById('jrRegion').classList.add('has-confirm');
+      updateRegionReady();
+    }
+
+    // —— ③④ 批信息整理（示例批信为虚构人物，细节汇报中标注）——
+    var QUIZ = [
+      { key:'to',   q:'这封信寄给谁',       ok:'家母 王氏',        bad:['同乡 李掌柜', '批局 东家'],      hint:'这不是收批的人。',
+        fill:function(d){ document.getElementById('llTo').textContent = '家母 王氏 收启'; } },
+      { key:'addr', q:'应寄往哪里',         ok:'福建 晋江 金井镇',  bad:['广东 汕头埠', '南洋 本埠矿场'],  hint:'地址并不吻合。',
+        fill:function(d){ document.getElementById('llAddr').textContent = '福建晋江金井镇 交'; } },
+      { key:'year', q:'写于何时',           ok:null,               bad:['1885 年', '1949 年'],           hint:'时间并不吻合。',
+        fill:function(d){ document.getElementById('llStamp').textContent = d.port + '批局 ' + d.era; } },
+      { key:'what', q:'信里最要紧的事',     ok:'报平安 · 附银圆廿元', bad:['询问下批船期', '催促弟妹回信'], hint:'这并不是信里的事。',
+        fill:function(d){ document.getElementById('llMoney').textContent = '外付大银贰拾元'; } }
+    ];
+    var STORY_FACTS={"马尼拉": ["蔡文彬", "父亲", "福建", "十五块银元，给父亲看病", "这是救命的钱"], "新加坡": ["阿珍", "家人", "故乡", "十块银元，还债和照顾女儿", "别把我女儿送人"], "海防": ["林阿福", "兄长", "福建", "办父亲丧事；白布做孝服", "孝布您替我备"], "吉隆坡": ["刘阿坤", "妻子与孩子", "广东", "五元钱买米；告诉家里自己没有受伤", "矿上出事，我好好的"], "仰光": ["郑大头", "自己家人与阿良爹娘", "故乡", "自己的六块和阿良的十块分开寄", "这十块是阿良的"], "槟城": ["黄亚发", "父亲", "广东", "家用和药费；信里只说雨季活少", "只说雨季活少"]};
+    var storyFact;
+    var answered = {}, sceneEra = '', scenePort = '';
+    var sceneCorrect = {};   // ⭐2026-12-10：题号→正确答案文本，供答错时给具体纠错（不依赖正确卡是否已点）
+    var scenePictures = {
+      '马尼拉':'manila', '曼谷':'street-bangkok', '新加坡':'street-singapore',
+      '海防':'street-haiphong', '吉隆坡':'street-kuala-lumpur',
+      '仰光':'street-rangoon', '槟城':'street-penang'
+    };
+    function buildScene(){
+      answered = {};
+      sceneEra = (selYear >= 0 ? selYear : 1937) + '';
+      scenePort = (selPort >= 0 ? curPorts[selPort].name : '马尼拉');
+      var scenePhoto = document.getElementById('jpScenePhoto');
+      scenePhoto.src = 'images/film-posters/' + scenePictures[scenePort] + '.webp';
+      scenePhoto.alt = scenePort + '的场景重建';
+      document.getElementById('jpScenePlace').textContent = scenePort + ' · 场景重建';
+      storyFact=scenePort === '曼谷' ? (selYear < 1910 ? ['陈阿水','妻子与母亲','福建','三块银元，先为孩子备着','先备着'] : ['王春生','母亲','福建','修屋顶和给母亲办寿，钱要分开用','让娘在族里抬得起头']) : STORY_FACTS[scenePort];
+      QUIZ[0].ok=storyFact[1]; QUIZ[0].bad=['批局东家','陌生客商'];
+      QUIZ[0].fill=function(){document.getElementById('llTo').textContent=storyFact[1]+' 收';};
+      QUIZ[1].ok=storyFact[2]; QUIZ[1].bad=['本埠旅馆','海外商行'];
+      QUIZ[1].fill=function(){document.getElementById('llAddr').textContent=storyFact[2];};
+      QUIZ[2].bad=[String(Number(sceneEra)-5)+' 年',String(Number(sceneEra)+5)+' 年'];
+      QUIZ[3].ok=storyFact[3]; QUIZ[3].bad=['订购新货物','询问店铺租金'];
+      QUIZ[3].fill=function(){document.getElementById('llMoney').textContent=storyFact[3];};
+      document.getElementById('llAddr').textContent = '';
+      document.getElementById('llTo').textContent = '';
+      document.getElementById('llMoney').textContent = '';
+      document.getElementById('llStamp').textContent = '';
+      document.getElementById('jrLetter').classList.remove('sealed');
+      document.getElementById('jrHintline').classList.remove('on');
+      var n3 = document.getElementById('jrNext3');
+      n3.classList.remove('ready'); n3.disabled = true;
+      // 混排卡片：每题 1 正确 + 2 干扰，全局洗牌
+      var cards = [];
+      sceneCorrect = {};
+      QUIZ.forEach(function(item, qi){
+        var okText = (qi === 2) ? (sceneEra + ' 年') : item.ok;
+        sceneCorrect[qi] = okText;
+        cards.push({ q:item.q, t:okText, correct:true, qi:qi });
+        item.bad.forEach(function(t){ cards.push({ q:item.q, t:t, correct:false, qi:qi, hint:item.hint }); });
+      });
+      for(var i = cards.length - 1; i > 0; i--){
+        var j = Math.floor(Math.random() * (i + 1));
+        var tmp = cards[i]; cards[i] = cards[j]; cards[j] = tmp;
+      }
+      var wrap = document.getElementById('jrCards');
+      wrap.innerHTML = '';
+      cards.forEach(function(c){
+        var b = document.createElement('button');
+        b.className = 'jr-card'; b.type = 'button';
+        b.dataset.qi = c.qi;   // ⭐2026-12-10：答错反馈按题号反查正确卡文本用
+        // 迷你批封结构：骑缝小注（问题）+ 竖排批面字（信息）+ 角上批局小戳
+        b.innerHTML = '<span class="cq">' + c.q + '</span><span class="cv">' + c.t + '</span><i class="cs" aria-hidden="true">批</i>';
+        // 散放的纸片感：随机微倾（走 --tilt，让 hover/归档的 transform 能叠加）
+        b.style.setProperty('--tilt', (Math.random() * 4 - 2).toFixed(2) + 'deg');
+        b.addEventListener('click', function(){ pickCard(b, c); });
+        wrap.appendChild(b);
+      });
+      document.getElementById('jrSceneSub').textContent =
+        storyFact[0]+' ·《'+storyFact[4]+'》 · 从桌上的卡片挑出这封批信的信息';
+    }
+    function pickCard(el, c){
+      // 只拦「已是正确归档卡」与「已褪色卡」——答对的题，其余错误卡仍可继续点（褪色是即时反馈）
+      if(el.classList.contains('ok') || el.classList.contains('faded')) return;
+      var hl = document.getElementById('jrHintline');
+      if(c.correct){
+        if(window.__sfx) window.__sfx.seal();
+        answered[c.qi] = true;
+        el.classList.add('ok');
+        QUIZ[c.qi].fill({ port: scenePort, era: sceneEra });
+        hl.textContent = '信息对上了 · 归档。';
+        hl.classList.add('on');
+        if(QUIZ.every(function(_, k){ return answered[k]; })){
+          document.getElementById('jrLetter').classList.add('sealed');
+          // 批信正文摘录（通用批信套语格式，人物为虚构示例）——竖排墨迹显现
+          document.getElementById('llBody').textContent =
+            storyFact[0]+'托付：'+storyFact[3]+'。请交给'+storyFact[1]+'。';
+          hl.textContent = '批信信息齐了 · 印章落纸。';
+          var n3 = document.getElementById('jrNext3');
+          n3.classList.add('ready'); n3.disabled = false;
+        }
+      } else {
+        el.classList.add('faded');
+        // ⭐2026-12-10：答错反馈从「通用提示」升级为「针对本题的具体纠错」——
+        //   用同一题的正确卡文本反查，明确告诉学生「错在哪 / 应填什么」，而不是
+        //   只说「这不是收批的人」。避免学生靠反复乱点蒙对、筛选训练落空。
+        var correctText = sceneCorrect[c.qi];
+        var hint = (c.hint || '这并不是这封批信的信息。');
+        hl.textContent = correctText
+          ? (hint + '　这封批信应填「' + correctText + '」。')
+          : hint;
+        hl.classList.add('on');
+        if(window.__sfx) window.__sfx.tick && window.__sfx.tick();
+      }
+    }
+
+    // —— ⑤⑥ 跨海行船：沿航线拖动小船 ——
+    var seaReady = false, boatT = 0, seaPathEl = null, seaDoneEl = null, seaSamples = null;
+    function buildSea(){
+      var svg = document.getElementById('jrSeaSvg');
+      svg.innerHTML = '';
+      var port = curPorts[selPort];
+      var selPath = port.route.map(function(point, i){
+        return (i ? 'L' : 'M') + point.x * 1080 + ',' + point.y * 608;
+      }).join(' ');
+      seaPathEl = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+      seaPathEl.setAttribute('d', selPath);
+      seaPathEl.setAttribute('fill', 'none');
+      seaPathEl.setAttribute('stroke', 'rgba(90,60,30,0.55)');
+      seaPathEl.setAttribute('stroke-width', '1.6');
+      seaPathEl.setAttribute('stroke-dasharray', '5 5');
+      svg.appendChild(seaPathEl);
+      seaDoneEl = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+      seaDoneEl.setAttribute('d', selPath);
+      seaDoneEl.setAttribute('fill', 'none');
+      seaDoneEl.setAttribute('stroke', '#c2492f');
+      seaDoneEl.setAttribute('stroke-width', '2.2');
+      seaDoneEl.setAttribute('stroke-dasharray', '1');   // 由 JS 按 len×t 更新
+      svg.appendChild(seaDoneEl);
+      // 小船（剪影：船身 + 帆）；内层 g 交给 CSS 做随波摇摆
+      var g = document.createElementNS('http://www.w3.org/2000/svg', 'g');
+      g.setAttribute('id', 'jrBoatG');
+      g.innerHTML = '<g class="jr-boat-sway"><path d="M-16,0 L16,0 L11,7 L-11,7 Z" fill="#3a2c1c"/>' +
+                    '<path d="M-2,-3 L-2,-20 L12,-3 Z" fill="#4a3826"/></g>';
+      g.setAttribute('class', 'jr-boat');
+      svg.appendChild(g);
+      // 航迹垫底浅色宽线（走过的航段在深色图上更醒目）
+      var wake = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+      wake.setAttribute('d', selPath);
+      wake.setAttribute('fill', 'none');
+      wake.setAttribute('stroke', 'rgba(143,50,34,0.20)');
+      wake.setAttribute('stroke-width', '5');
+      wake.setAttribute('stroke-dasharray', '1');
+      wake.setAttribute('id', 'jrSeaWake');
+      svg.insertBefore(wake, seaDoneEl);
+      // 预采样 140 点
+      var len = seaPathEl.getTotalLength();
+      seaSamples = [];
+      for(var i = 0; i <= 140; i++){
+        var pt = seaPathEl.getPointAtLength(len * i / 140);
+        seaSamples.push({ x:pt.x, y:pt.y, t:i / 140 });
+      }
+      seaPathEl.__len = len;
+      boatT = 0;
+      setBoatT(0);
+      seaReady = true;
+    }
+    function setWake(t){
+      var w = document.getElementById('jrSeaWake');
+      if(w && seaPathEl) w.setAttribute('stroke-dasharray', (seaPathEl.__len * t) + ' ' + (seaPathEl.__len + 10));
+    }
+    function setBoatT(t){
+      boatT = Math.max(0, Math.min(1, t));
+      var s = seaSamples[Math.round(boatT * 140)];
+      var s2 = seaSamples[Math.min(140, Math.round(boatT * 140) + 1)];
+      var g = document.getElementById('jrBoatG');
+      if(!g || !s) return;
+      var ang = Math.atan2(s2.y - s.y, s2.x - s.x) * 180 / Math.PI;
+      g.setAttribute('transform', 'translate(' + s.x + ',' + s.y + ') rotate(' + ang + ')');
+      seaDoneEl.setAttribute('stroke-dasharray', (seaPathEl.__len * boatT) + ' ' + (seaPathEl.__len + 10));
+      var hint = document.getElementById('jrSeaHint');
+      hint.textContent = boatT < 0.02 ? '航程刚开始 · 批批在船上'
+        : boatT < 0.5 ? '半程了 · 风浪正平，船舱里是沉甸甸的牵挂'
+        : boatT < 0.9 ? '快到岸了 · 仿佛已经望见家门口的灯'
+        : '靠岸 —— 批信到了。';
+      setWake(boatT);
+      if(boatT >= 0.985 && !seaArrived){ seaArrived = true; setTimeout(function(){ gotoStage('jrHome'); buildHome(); }, 900); }
+    }
+    var seaArrived = false;
+    (function(){
+      var svg = document.getElementById('jrSeaSvg');
+      var dragging = false;
+      function toSvg(e){
+        var r = svg.getBoundingClientRect();
+        return { x:(e.clientX - r.left) / r.width * 1080, y:(e.clientY - r.top) / r.height * 608 };
+      }
+      function nearestT(pt){
+        var best = 0, bd = 1e18;
+        for(var i = 0; i <= 140; i++){
+          var s = seaSamples[i];
+          var d = (s.x - pt.x) * (s.x - pt.x) + (s.y - pt.y) * (s.y - pt.y);
+          if(d < bd){ bd = d; best = i / 140; }
+        }
+        return best;
+      }
+      svg.parentNode.addEventListener('pointerdown', function(e){
+        if(!seaReady || e.target.closest && e.target.closest('.jr-port')) return;
+        dragging = true;
+        setBoatT(nearestT(toSvg(e)));
+        try{ svg.parentNode.setPointerCapture(e.pointerId); }catch(_e){}
+        e.preventDefault();
+      });
+      svg.parentNode.addEventListener('pointermove', function(e){
+        if(!dragging || !seaReady) return;
+        setBoatT(nearestT(toSvg(e)));
+      });
+      svg.parentNode.addEventListener('pointerup', function(){ dragging = false; });
+    })();
+
+    // —— ⑦ 抵达故乡：剪影场景（屋脊 / 树 / 人物交接 + 炊烟 / 灯火 / 飞鸟）——
+    function buildHome(){
+      var box = document.getElementById('jrHomeScene');
+      box.innerHTML =
+        '<svg viewBox="0 0 860 380" preserveAspectRatio="xMidYMid slice">' +
+        '<circle cx="700" cy="90" r="52" fill="rgba(200,120,60,0.55)"/>' +
+        '<path d="M0,300 L120,300 L150,258 L180,300 L300,300 L300,380 L0,380 Z" fill="#4a3a20"/>' +
+        '<path d="M330,310 L470,310 L500,250 L530,310 L660,310 L660,380 L330,380 Z" fill="#52401f"/>' +
+        '<path d="M140,380 L140,320 Q170,300 200,320 L200,380 Z" fill="#2a2012"/>' +
+        '<path d="M540,380 L540,322 Q570,300 600,322 L600,380 Z" fill="#2a2012"/>' +
+        '<circle cx="238" cy="330" r="13" fill="#2a2012"/>' +
+        '<path d="M224,380 L224,348 Q238,338 252,348 L252,380 Z" fill="#2a2012"/>' +
+        '<circle cx="660" cy="326" r="13" fill="#2a2012"/>' +
+        '<path d="M646,380 L646,344 Q660,334 674,344 L674,380 Z" fill="#2a2012"/>' +
+        '<g transform="translate(430,318) rotate(-8)"><rect x="0" y="0" width="46" height="30" rx="2" fill="#f4ead2" stroke="#8a6a3e"/></g>' +
+        '</svg>' +
+        // 炊烟 ×2（屋脊上方）+ 门灯暖光 + 飞鸟
+        '<div class="jr-smoke" style="left:47%; bottom:52%; height:46px; animation-delay:0s;"></div>' +
+        '<div class="jr-smoke" style="left:49%; bottom:52%; height:38px; animation-delay:2.6s;"></div>' +
+        '<div class="jr-glow" style="left:16.5%; bottom:16%;"></div>' +
+        '<div class="jr-bird" style="top:18%; animation-delay:1.2s;"></div>' +
+        '<div class="jr-bird" style="top:24%; animation-delay:5s; transform:scale(0.8);"></div>';
+      var port = selPort >= 0 ? curPorts[selPort].name : '南洋';
+      var era = selYear >= 0 ? selYear : 1937;
+      document.getElementById('jrEndSub').textContent = '从' + port + '寄出 · ' + era + ' 年 —— 回到故乡。';
+      // 信笺回响：抵达 1.8s 后竖排正文淡入（情感落点），8s 后淡出
+      var echo = document.getElementById('jrEcho');
+      echo.classList.remove('on');
+      echo.textContent = storyFact ? (storyFact[0]+'托付：'+storyFact[3]+'。') : '批信已送抵故乡。';
+      laterJourney(function(){ echo.classList.add('on'); }, 1800);
+      laterJourney(function(){ echo.classList.remove('on'); }, 9500);
+    }
+
+
+    // 同一镜头穿过区域取景，连续推到埠口。缩放按比例推进，平移走一条曲线。
+    function moveMap(point, zoom, through, duration, done, approach){
+      var ms = window.__mapState;
+      if(!ms){ if(approach) approach(); if(done) done(); return; }
+      ms.lock = true;
+      ms.flight = {
+        x:ms.fx, y:ms.fy, zoom:ms.scale, point:point, targetZoom:zoom,
+        through:through || {x:(ms.fx + point.x) / 2, y:(ms.fy + point.y) / 2},
+        start:performance.now(), duration:reducedMotion ? 0 : duration, done:done, approach:approach
+      };
+    }
+
+    var journeyTimers = [];
+    function laterJourney(fn, delay){ journeyTimers.push(setTimeout(fn, delay)); }
+    var filmLayer = document.getElementById('jrFilm');
+    var filmDesk = document.getElementById('jpLetterDesk');
+    filmDesk.addEventListener('close', function(){ filmDesk.classList.remove('film-reveal'); });
+    var film = filmLayer.querySelector('video');
+    var filmClose = filmLayer.querySelector('.jr-film-return');
+    var filmPlay = filmLayer.querySelector('.jr-film-play');
+    var filmStatus = filmLayer.querySelector('.jr-film-status');
+    var filmRun = 0, filmSource = '';
+    var filmToggle = filmLayer.querySelector('.jp-film-toggle');
+    var filmSeek = filmLayer.querySelector('.jp-film-seek');
+    var filmTime = filmLayer.querySelector('.jp-film-time');
+    var filmAudio = filmLayer.querySelector('.jp-film-audio');
+    var filmFull = filmLayer.querySelector('.jp-film-full');
+
+    function timeLabel(seconds){
+      var whole = Math.floor(Number.isFinite(seconds) ? seconds : 0);
+      return String(Math.floor(whole / 60)).padStart(2,'0') + ':' + String(whole % 60).padStart(2,'0');
+    }
+    function updateFilmControls(){
+      var duration = Number.isFinite(film.duration) ? film.duration : 0;
+      var time = film.currentTime || 0;
+      filmSeek.disabled = duration <= 0;
+      filmSeek.max = duration;
+      if(!filmSeek.matches(':active')) filmSeek.value = time;
+      filmSeek.setAttribute('aria-valuetext', timeLabel(time) + ' / ' + timeLabel(duration));
+      filmTime.textContent = timeLabel(time) + ' / ' + timeLabel(duration);
+      filmToggle.textContent = film.paused ? '播放' : '暂停';
+      filmAudio.textContent = film.muted ? '开启声音' : '静音';
+    }
+    function toggleFilmPlayback(){
+      if(film.paused) retryFilm();
+      else film.pause();
+    }
+    filmToggle.addEventListener('click', toggleFilmPlayback);
+    film.addEventListener('click', toggleFilmPlayback);
+    filmSeek.addEventListener('input', function(){
+      if(Number.isFinite(film.duration)) film.currentTime = Number(filmSeek.value);
+    });
+    filmAudio.addEventListener('click', function(){ film.muted = !film.muted; });
+    function setFilmFullscreen(expanded){
+      filmLayer.classList.toggle('film-fullscreen', expanded);
+      filmFull.textContent = expanded ? '退出全屏' : '全屏';
+    }
+    function enterFilmFullscreen(){
+      setFilmFullscreen(true);
+      if(!document.fullscreenEnabled || !filmLayer.requestFullscreen) return;
+      filmLayer.requestFullscreen().then(function(){
+        if(!filmLayer.classList.contains('film-fullscreen') && document.fullscreenElement === filmLayer){
+          document.exitFullscreen().catch(function(){});
+        }
+      }).catch(function(){});
+    }
+    function exitFilmFullscreen(){
+      setFilmFullscreen(false);
+      if(document.fullscreenElement === filmLayer) document.exitFullscreen().catch(function(){});
+    }
+    filmFull.addEventListener('click', function(){
+      if(filmLayer.classList.contains('film-fullscreen')) exitFilmFullscreen();
+      else enterFilmFullscreen();
+    });
+    filmLayer.addEventListener('fullscreenchange', function(){
+      if(document.fullscreenElement !== filmLayer) setFilmFullscreen(false);
+    });
+    ['loadedmetadata','durationchange','timeupdate','play','pause','volumechange','emptied'].forEach(function(type){
+      film.addEventListener(type, updateFilmControls);
+    });
+    function primeFilm(story){
+      if(filmSource === story.src) return;
+      filmSource = story.src;
+      film.src = story.src;
+      filmLayer.querySelector('.jp-film-context').textContent = selYear + ' 年 · ' + story.location;
+      filmLayer.querySelector('.jp-film-title').textContent = story.title;
+      updateFilmControls();
+      filmLayer.setAttribute('aria-label', selYear + ' 年 · ' + story.location + ' · ' + story.title);
+      film.setAttribute('aria-label', story.title);
+      qiaopiLetterDesk.preload(story.id, story.poster);
+    }
+
+    function suspendForFilm(){
+      if(window.parent !== window) window.parent.postMessage({type:'qiaopi-film-state',playing:true}, '*');
+      window.__qiaopiFilmPlaying = true;
+      body.classList.add('film-playing');
+    }
+
+    function resetFilm(){
+      ++filmRun;
+      if(filmLayer.hidden) return;
+      exitFilmFullscreen();
+      filmLayer.hidden = true;
+      filmLayer.classList.remove('playing', 'film-fading', 'film-curtain');
+      filmLayer.inert = false;
+      journey.inert = false;
+      // 点击转场退出影片：先把影片声音淡出，再暂停/归零。
+      const stopFilm = () => { film.pause(); if(film.currentTime > 0) film.currentTime = 0; };
+      if(!film.paused && !film.muted && window.__sfx?.fadeMedia) window.__sfx.fadeMedia(film, 420, stopFilm);
+      else stopFilm();
+      body.classList.remove('film-playing');
+      if(window.__resumeQiaopiFilm) window.__resumeQiaopiFilm();
+      if(window.parent !== window) window.parent.postMessage({type:'qiaopi-film-state',playing:false}, '*');
+    }
+
+    function returnFilmMap(){
+      if(filmLayer.hidden || filmLayer.inert) return;
+      const run = filmRun;
+      const finish = () => {
+        if(run !== filmRun) return;
+        resetFilm();
+        if(!portStory.hidden) portPlay.focus({preventScroll:true});
+      };
+      if(film.paused || film.muted || !window.__sfx){ finish(); return; }
+      filmLayer.inert = true;
+      filmLayer.classList.add('film-fading');
+      window.__sfx.fadeMedia(film, 380, finish);
+    }
+
+    function retryFilm(){
+      if(film.error){
+        filmStatus.textContent = '视频加载失败，请重试。';
+        film.load();
+      }
+      playFilm();
+    }
+
+    function playFilm(){
+      var run = filmRun;
+      filmPlay.hidden = true;
+      filmStatus.textContent = '正在加载影片…';
+      film.play().catch(function(){
+        if(run !== filmRun) return;
+        filmPlay.hidden = false;
+        filmStatus.textContent = film.error ? '视频加载失败，请重试。' : '点击播放，开始影片。';
+        filmLayer.classList.remove('film-curtain');   // ⭐黑场不能把「重试」按钮压在下面
+      });
+    }
+
+    filmClose.addEventListener('click', returnFilmMap);
+    filmPlay.addEventListener('click', retryFilm);
+    film.addEventListener('ended', function(){
+      if(filmLayer.hidden || filmLayer.inert) return;
+      var story = selFilm;
+      var year = selYear;
+      var run = filmRun;
+      filmLayer.classList.add('film-fading');
+      filmLayer.inert = true;
+      setTimeout(function(){
+        if(run !== filmRun || filmLayer.hidden) return;
+        if(!story){ resetFilm(); return; }
+        resetFilm();
+        filmDesk.classList.add('film-reveal');
+        qiaopiLetterDesk.open(story.id, year, story, function(){
+          if(!portStory.hidden && active) portPlay.focus({preventScroll:true});
+        });
+      }, reducedMotion ? 280 : 650);
+    });
+    film.addEventListener('timeupdate', function(){
+      if(filmLayer.hidden || filmLayer.inert || film.currentTime<3 || film.duration-film.currentTime<8 || !selFilm) return;
+      if(film.dataset.seaPrimed===filmSource) return;
+      film.dataset.seaPrimed=filmSource;
+      qiaopiDelivery.prewarmStory(selFilm,selYear);
+    });
+    film.addEventListener('playing', function(){
+      if(filmLayer.hidden) return;
+      filmStatus.textContent = '';
+      filmLayer.classList.add('playing');
+      filmLayer.classList.remove('film-curtain');   // ⭐2026-12-10：画面真正起来了才掀黑幕
+    });
+    film.addEventListener('canplay', function(){
+      if(!filmLayer.hidden && filmPlay.hidden && film.paused) filmStatus.textContent = '';
+    });
+    film.addEventListener('waiting', function(){
+      if(!filmLayer.hidden) filmStatus.textContent = '正在缓冲影片…';
+    });
+    film.addEventListener('error', function(){
+      if(filmLayer.hidden) return;
+      filmStatus.textContent = '视频加载失败，请重试。';
+      filmPlay.hidden = false;
+      filmLayer.classList.remove('film-curtain');   // ⭐黑场不能盖住「重试」
+    });
+
+    function startFilm(){
+      if(!filmLayer.hidden) return;
+      if(window.__sfx) window.__sfx.whoosh();
+      filmLayer.hidden = false;
+      journey.inert = true;
+      filmPlay.hidden = true;
+      filmStatus.textContent = '';
+      filmClose.focus({preventScroll:true});
+      updateFilmControls();
+      suspendForFilm();
+      // ⭐2026-12-10（用户：点「播放影片」后黑场间隔太小，几乎直接开播）——
+      //   旧实现点完立刻 playFilm()，黑场只存在一瞬 ⇒ 观众感觉「点一下就跳进片子」。
+      //   现在先压一层黑幕（.film-curtain，0.5s 淡入）静候 CURTAIN_HOLD，
+      //   再开始播放；黑幕一直压到视频真正 'playing' 才撤（见下面的 playing 监听），
+      //   所以缓冲慢的设备也不会露出半黑的空帧。reduced-motion 下跳过等待。
+      var CURTAIN_HOLD = reducedMotion ? 0 : 1050;
+      var run = filmRun;
+      filmLayer.classList.add('film-curtain');
+      filmStatus.textContent = '影片即将开始…';
+      setTimeout(function(){
+        if(run !== filmRun || filmLayer.hidden) return;
+        filmStatus.textContent = '';
+        playFilm();   // 播放和全屏都在点击后启动，保留交互授权
+      }, CURTAIN_HOLD);
+      // 兜底：若浏览器拒绝自动播放/一直不触发 playing，黑幕也不能无限压着，
+      // 4.5s 后强制掀开，把「重试」按钮交还给观众。
+      setTimeout(function(){
+        if(run !== filmRun || filmLayer.hidden) return;
+        filmLayer.classList.remove('film-curtain');
+      }, CURTAIN_HOLD + 4500);
+      enterFilmFullscreen();
+    }
+
+    function confirmSelection(done){
+      mapBack.hidden = true;
+      mapCue.hidden = true;
+      nextButton.style.display = 'none';
+      moveMap(curPorts[selPort], 3.1, null, 1450, done);
+    }
+
+    function confirmTime(){
+      if(window.__sfx) window.__sfx.paper();
+      regionPhase = 'port';
+      eraCol.inert = true;
+      eraCol.classList.remove('tl-in'); eraCol.classList.add('tl-out');
+      body.classList.remove('jr-time-open');
+      timeline.classList.remove('has-sel');
+      nextButton.textContent = '进入故事';
+      nextButton.style.display = 'none';
+      updateRegionReady();
+
+      var story = selFilm, ms = window.__mapState;
+      var point, zoom;
+      if(story){
+        primeFilm(story);
+        point = curPorts[0]; zoom = 3.4;
+        if(innerWidth <= 720){
+          var route = point.route;
+          var xs = route.map(function(p){ return p.x; });
+          var ys = route.map(function(p){ return p.y; });
+          var left = Math.min(...xs), right = Math.max(...xs);
+          var top = Math.min(...ys), bottom = Math.max(...ys);
+          var mapWidth = Math.max(innerWidth, innerHeight * 16 / 9) * 1.3;
+          var mapHeight = mapWidth * 9 / 16;
+          var routeTop = 90, routeBottom = Math.max(160,innerHeight - 370);
+          zoom = Math.min(1.65,(innerWidth - 68) / (mapWidth * (right - left)),
+            (routeBottom - routeTop) / (mapHeight * (bottom - top)));
+          point = {x:(left + right)/2,
+            y:(top + bottom)/2 + (innerHeight - routeTop - routeBottom)/(2 * mapHeight * zoom)};
+        }
+        portStory.querySelector('img').src = story.cover || story.poster;
+        document.getElementById('jpPortDestination').textContent = curHome.name + ' · ' + curHome.note;
+        portStory.querySelector('.jp-port-film-name').textContent = '《' + story.title + '》';
+        portStory.querySelector('h2').textContent = story.coverTitle;
+        portStory.inert = true;
+        if(portEls[0]) portEls[0].inert = true;
+        mapZone.classList.add('film-approach');
+      } else {
+        var points = curPorts.concat(curHome);
+        var xs = points.map(function(p){ return p.x; });
+        var ys = points.map(function(p){ return p.y; });
+        var left = Math.min.apply(null, xs), right = Math.max.apply(null, xs);
+        var top = Math.min.apply(null, ys), bottom = Math.max.apply(null, ys);
+        point = {x:(left + right) / 2, y:(top + bottom) / 2};
+        var mapWidth = Math.max(innerWidth, innerHeight * 16 / 9) * 1.3;
+        zoom = Math.min(2.35, innerWidth * .78 / ((right - left) * mapWidth),
+                        innerHeight * .70 / ((bottom - top) * mapWidth * 9 / 16));
+      }
+      if(ms && story && innerWidth > 720) ms.routesOn = true;
+      moveMap(point, zoom, null, story ? 1480 : 1750, function(){
+        window.__sfx?.arrival?.();
+        mapZone.classList.remove('ports-off', 'film-approach');
+        mapBack.hidden = false;
+        mapCue.hidden = Boolean(story);
+        if(story) portStory.inert = false;
+        else mapCue.textContent = selYear + ' 年 · 点选一个海外埠口';
+        if(ms){
+          ms.routesOn = true;
+          if(!story || innerWidth <= 720) routeStarted = performance.now();
+        }
+        if(portEls[0]){
+          portEls[0].inert = false;
+          portEls[0].focus({preventScroll:true});
+        }
+      }, story ? function(){ portStory.hidden = false; } : null);
+    }
+
+    function returnToYearMap(){
+      if(regionPhase === 'returning') return;
+      window.__sfx?.paperReturn?.();
+      portStory.hidden = true;
+      regionPhase = 'returning';
+      mapBack.hidden = true;
+      mapCue.hidden = true;
+      nextButton.style.display = 'none';
+      mapZone.classList.add('ports-off');
+      if(window.__mapState) window.__mapState.routesOn = false;
+      moveMap({x:.60,y:.52}, 1, null, 1050, function(){
+        clearSel();
+        renderStage(0);
+        gotoStage('jrRegion', true);
+        laterJourney(function(){ timeline.focus({preventScroll:true}); }, 510);
+      });
+    }
+    mapBack.addEventListener('click', returnToYearMap);
+
+    document.getElementById('jrNext2').addEventListener('click', function(){
+      if(regionPhase === 'time'){
+        if(selYear < 0) return;
+        confirmTime();
+        return;
+      }
+      if(regionPhase !== 'port' || selPort < 0 || this.disabled) return;
+      this.disabled = true;
+      confirmSelection(function(){
+        buildScene();
+        gotoStage('jrScene');
+      });
+    });
+    document.getElementById('jrNext3').addEventListener('click', function(){
+      if(!QUIZ.every(function(_, k){ return answered[k]; })) return;
+      seaArrived = false;
+      buildSea();
+      gotoStage('jrSea');
+    });
+    document.getElementById('jrAgain').addEventListener('click', function(){
+      fullReset();
+      gotoStage('jrRegion');   /* ⭐一四五轮晚：era 独屏已删，重开直接回海图屏（时间轴重新等 3s 进场） */
+    });
+
+    // —— 进出第四部分 ——
+    function fullReset(){
+      qiaopiDelivery.close();
+      qiaopiLetterDesk.close();
+      resetFilm();
+      portStory.hidden = true;
+      journeyTimers.forEach(clearTimeout); journeyTimers = [];
+      body.classList.remove('jr-time-open');
+      selYear = -1; selFilm = null; selPort = -1; curSelPort = -1; regionPhase = 'time';   // ⭐ 本轮：流程回第一态（选时间）
+      renderStage(0);          // ⭐ 本轮：重开旅程 → 地图回退到默认地点阶段 0（埠口 + 起批地一并复位）
+      portEls.forEach(function(b){ b.classList.remove('sel'); });
+      var n2 = document.getElementById('jrNext2'), n3 = document.getElementById('jrNext3');
+      n2.classList.remove('ready'); n2.disabled = true;
+      n3.classList.remove('ready'); n3.disabled = true;
+      seaReady = false; seaArrived = false; boatT = 0;
+      document.getElementById('jrEcho').classList.remove('on');
+      var sc = document.getElementById('space-canvas');   // ⭐ 本轮：复位海图缩放/模糊（重开旅程）
+      if(sc) sc.style.filter = '';
+      var ms = window.__mapState;
+      if(ms){ ms.flight = null; ms.lock = false; ms.scale = 1; ms.fx = .60; ms.fy = .52; }
+      // ⭐ 本轮：白底埠口字幕框已删，埠口反馈走主字幕；仅复位主字幕即可
+      clearSel();   // 清年份选中 + 游标归位 + 字幕复位
+    }
+    // skipIntro=true：标题已在云层展示过，进入时跳过 jrIntro 标题屏，直奔年代+埠口选择
+    function openJourney(skipIntro){
+      if(active) return;
+      active = true;
+      body.classList.add('journey-active');
+      journey.setAttribute('aria-hidden', 'false');
+      // ⭐ 本轮（用户②）：进旅程【不】隐藏太空 canvas——它现在就是唯一海图（z-900，#journey 背景已透明），
+      //   埠口/航线/罗盘/时间轴统统叠在这张 canvas 地图上，根绝「第二张地图」。
+      // var sc = document.getElementById('space-canvas'); if(sc) sc.style.display = 'none';  // ← 已弃用
+      STAGES.forEach(function(s){ document.getElementById(s).classList.remove('show'); });
+      fullReset();
+      introTimers.forEach(clearTimeout);
+      if(skipIntro){
+        // ⭐ 直进：瞬间置 gone 且关掉 .9s 过渡，杜绝标题闪一帧（多次进出也稳定）
+        jrIntro.style.transition = 'none';
+        jrIntro.classList.add('gone');
+        void jrIntro.offsetWidth;          // 提交无过渡的 opacity:0
+        jrIntro.style.transition = '';     // 还原 CSS 过渡（非跳过路径仍要淡入）
+        // ⭐ 本轮：太空canvas已硬切断；若#journey仍走 1.1s 淡入，其间太空地图已消失而旅程尚透明→露黑场，
+        //   观感即「地图出场→黑→同一张地图又入场」=两张地图。太空直达时让#journey瞬间不透明，无缝衔接。
+        journey.style.transition = 'none';
+        journey.style.opacity = '1';
+        void journey.offsetWidth;          // 提交瞬间不透明
+        journey.style.transition = '';     // 还原 1.1s（退出时仍需淡出）
+        journey.style.opacity = '';        // 交回 CSS（journey-active 下本就是 1）
+        // ⭐ 本轮（用户①修正）：太空段云散时已将地图「局部→整体」演完，进旅程直接以整体态呈现（skipMapIn=true），
+        //   避免旅程再播一次局部→整体造成「两段缩放 / 两张地图」观感。
+        gotoStage('jrRegion', true);
+        introTimers = [];
+      } else {
+        // intro 拍：字幕淡入停留 → 淡出 → 海图屏浮现（时间轴再等地图出现完 3s 后进场）
+        jrIntro.classList.remove('gone');
+        introTimers = [
+          setTimeout(function(){ jrIntro.classList.add('gone'); }, 2500),
+          setTimeout(function(){ gotoStage('jrRegion'); }, 3100)
+        ];
+      }
+    }
+    function closeJourney(toOpening = false){
+      qiaopiDelivery.close();
+      qiaopiLetterDesk.close();
+      resetFilm();
+      portStory.hidden = true;
+      if(window.parent === window && (toOpening || new URLSearchParams(location.search).has('atlas'))){
+        qiaopiOpeningHandoff.returnHome('clouds');
+        return;
+      }
+      journeyTimers.forEach(clearTimeout); journeyTimers = [];
+      body.classList.remove('jr-time-open');
+      if(window.__mapState) window.__mapState.flight = null;
+      if(window.parent !== window){ window.parent.postMessage({type:"qiaopi-part4-exit"}, "*"); return; }
+      if(!active) return;
+      active = false;
+      // ⭐ 本轮（用户②）：退出旅程不再隐藏 canvas（它本就是海图）；仅停画航线/罗盘并复原清晰
+      if(window.__mapState) window.__mapState.regionActive = false;
+      var sc = document.getElementById('space-canvas');
+      if(sc){ sc.style.display = ''; sc.style.filter = ''; }
+      closedAt = Date.now();
+      introTimers.forEach(clearTimeout); introTimers = [];
+      clearTimeout(tlTimer);           // ⭐一四五轮晚：进场闸一并清掉
+      eraCol.classList.remove('tl-in');
+      body.classList.remove('journey-active');
+      journey.setAttribute('aria-hidden', 'true');
+      jrIntro.classList.remove('gone');
+    }
+    function backFromJourney(){
+      if(document.getElementById('jrRegion').classList.contains('show') && regionPhase !== 'time'){
+        returnToYearMap();
+      } else {
+        closeJourney();
+      }
+    }
+    exitBtn.addEventListener('click', function(e){ e.stopPropagation(); closeJourney(true); });
+    window.__closeJourney = closeJourney;   // ⭐一五七轮：倒流点火时强制退出地图态（journey-active 不摘会拦停自动倒流）
+
+    // —— 滚动锁：journey 期间吞掉滚轮 / 触摸 / 翻页键（loader 锁同款思路，
+    //     但不拦 ESC——它是退出键）。scrollY 由页面自然静止，无需钉回。
+    //     例外：事件落在「可见且真溢出」的 stage 里时放行默认行为——手机端内容
+    //     超过一屏（如 ③④ 批封卡片）必须靠 stage 自己滚动才够得着底部按钮；
+    //     overscroll-behavior:contain 挡住滚动链，页面 scrollY 不会被带走。
+    //     倒流/太空段监听已有 __journeyLocked 让位门，放行不会被劫持。——
+    function stageScrollable(t){
+      if(t && t.closest && t.closest('#jpLetterDesk')) return true;
+      var el = t && t.closest ? t.closest('.jr-era-col, .jr-stage') : null;
+      return !!(el && (el.classList.contains('show') || el.classList.contains('tl-in')) && el.scrollHeight > el.clientHeight + 1);
+    }
+    window.addEventListener('wheel', function(e){
+      if(!locked()) return;
+      if(stageScrollable(e.target)) return;
+      e.preventDefault(); e.stopPropagation();
+    }, { passive:false, capture:true });
+    window.addEventListener('touchmove', function(e){
+      if(!locked()) return;
+      if(stageScrollable(e.target)) return;
+      e.preventDefault();
+      // ⚠️ 必须 stopPropagation：倒流 touchmove 在冒泡阶段、其触发判据只看「scrollY 贴底」
+      //    （journey 期间滚动被锁、scrollY 恰好贴底）——不拦会被倒流劫持（真机触摸端实测路径）。
+      e.stopPropagation();
+    }, { passive:false, capture:true });
+    window.addEventListener('keydown', function(e){
+      if(!locked() || document.getElementById('jpLetterDesk').open) return;
+      if(e.key === 'Escape'){
+        if(!filmLayer.hidden){
+          if(filmLayer.classList.contains('film-fullscreen')) exitFilmFullscreen();
+          else returnFilmMap();
+        } else {
+          backFromJourney();
+        }
+        // ⚠️ 必须 stopImmediatePropagation：closeJourney 同步移除 body 类，同一个 keydown
+        //    里注册序靠后的监听（pifen ESC→exitPifen 会 scrollTo(0,0)）再查 locked() 已是
+        //    false，会把 journey 的退出键劫持成「返回照片墙」——探针实测路径。
+        e.preventDefault(); e.stopImmediatePropagation();
+        return;
+      }
+      if(!filmLayer.hidden && e.key === 'Tab'){
+        var focusable = Array.from(filmLayer.querySelectorAll('button:not([hidden]):not(:disabled), input:not(:disabled)'));
+        var position = focusable.indexOf(document.activeElement);
+        var next = position + (e.shiftKey ? -1 : 1);
+        if(position < 0 || next < 0 || next >= focusable.length){
+          e.preventDefault();
+          focusable[e.shiftKey ? focusable.length - 1 : 0].focus();
+        }
+        return;
+      }
+      if(e.target === filmSeek || e.target === timeline || (e.key === ' ' && e.target.closest('button'))) return;
+      // 吞掉会引起页面滚动的按键（空格 / 翻页 / 方向键），其余放行
+      if([' ', 'PageDown', 'PageUp', 'ArrowDown', 'ArrowUp', 'Home', 'End'].indexOf(e.key) >= 0){
+        e.preventDefault(); e.stopPropagation();
+      }
+    }, true);
+
+    // —— 主循环桥：第三部分贴底 → 原本驱动入口浮现；⭐一一五轮四入口已删，保留空桥（太空段每帧仍调用）——
+    window.__journeyTick = function(bottom){ };
+    // 太空段地图态点击启程用（cv click 的 journey 分支）
+    window.__journeyOpen = openJourney;
+    // ⭐ 本次重构：从太空地图态进入时标题已在云层展示过，跳过 jrIntro 标题屏直进 jrRegion
+    window.__journeyEnterDirect = function(){ window.__sfx?.cloudStop?.(480); openJourney(true); };
+    // ⭐ 七十四轮十（用户：进入地图以后，以文字的形式浮现在地图上，然后地图逐渐模糊）：
+    //   启程过渡 —— ① 文字浮现层盖在地图上（标题+副题先后浮现）；
+    //   ② backdrop-filter 罩层把地图逐渐模糊（摘除即恢复，不污染 canvas）；
+    //   ③ 2.1s 后 openJourney 接管（journey 层自带入场），过渡层同步退场。
+    var launchBusy = false;
+    window.__launchJourney = function(){
+      if(launchBusy || active) return;
+      launchBusy = true;
+      // ⭐ 本轮：启程即隐藏太空 canvas（z-900 的 worldmap 会在旅程地图下方重影，造成「两张地图替换」观感），只留旅程这一张地图
+      var sc = document.getElementById('space-canvas');
+      if(sc) sc.style.display = 'none';
+      var bl = document.createElement('div');
+      bl.id = 'jr-launch-blur';
+      var ov = document.createElement('div');
+      ov.id = 'jr-launch';
+      ov.innerHTML = '<div class="jrl-title">一封侨批的旅程</div>' +
+                     '<div class="jrl-sub">批信已封 · 交轮船寄出</div>';
+      document.body.appendChild(bl);
+      document.body.appendChild(ov);
+      requestAnimationFrame(function(){ requestAnimationFrame(function(){
+        bl.classList.add('go'); ov.classList.add('go');
+      }); });
+      setTimeout(function(){
+        // ⭐ 七十四轮十 b：过渡期间太空段被退场（ESC/点击返回/倒流直跳重开）→ 放弃启程，
+        //   否则 2.1s 后 journey 会开在开屏页/新地图上（探针实测踩中）。
+        if(!window.__spaceActive){
+          bl.remove(); ov.remove(); launchBusy = false; return;
+        }
+        openJourney();
+        bl.classList.add('bye'); ov.classList.add('bye');
+        setTimeout(function(){ bl.remove(); ov.remove(); launchBusy = false; }, 700);
+      }, 2100);
+    };
+    // 地图态下滑/上滑自动启程的冷却：刚退出 journey 的 4s 内不自动再进（防误触循环）
+    var closedAt = 0;
+    window.__journeyCanAutoOpen = function(){ return Date.now() - closedAt > 4000; };
+  })();
+  /* ===== 太空段（第三部结尾地图态）：滚动驱动星空→地球→云层→地图，点击/下滑进第四部分 ===== */
+    function startSpace(initProg, notifyAtlasReady = false, historyFlight = false){
+      const old = document.getElementById('space-canvas');
+      if(old) old.remove();
+      const veil = document.getElementById('rewind-black-veil');   // 黑幕交棒给太空 canvas（同为纯黑，无缝）
+      if(veil) veil.remove();
+      window.__spaceActive = true;
+      const cv = document.createElement('canvas');
+      cv.id = 'space-canvas';
+      cv.style.cssText = 'position:fixed;inset:0;width:100%;height:100%;z-index:900;cursor:pointer;touch-action:none;';
+      document.body.appendChild(cv);
+      const ctx = cv.getContext('2d');
+      const fliesThroughClouds = !initProg;
+      let flightVisible=!historyFlight, flightFinished=false, lastFlightAudio=null;
+      const frameOrigin=location.origin==='null'?'*':location.origin;
+      function revealFlight(event){
+        if(event.source!==window.parent || (frameOrigin!=='*' && event.origin!==frameOrigin) ||
+           event.data?.type!=='qiaopi-space-start') return;
+        flightVisible=true;
+        window.removeEventListener('message',revealFlight);
+      }
+      if(historyFlight){
+        window.addEventListener('message',revealFlight);
+        requestAnimationFrame(()=>window.parent.postMessage({type:'qiaopi-space-ready'},frameOrigin));
+      }
+      // ⭐一一六轮十三：太空段不是批封下滑段，导航圆点保持隐藏
+      if(window.__updateNavDotsVisibility) window.__updateNavDotsVisibility();
+      let W, H, DPR = 1, paperLight;
+      function resize(){
+        const w = window.innerWidth, h = window.innerHeight;
+        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        if(W === w && H === h && DPR === dpr) return false;
+        W = w; H = h; DPR = dpr;
+        cv.width = Math.round(W * DPR); cv.height = Math.round(H * DPR);
+        ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+        ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high';
+        paperLight = ctx.createRadialGradient(W * .53, H * .49, 0, W * .53, H * .49, Math.hypot(W, H) * .68);
+        paperLight.addColorStop(0, '#efe5cb');
+        paperLight.addColorStop(1, '#dacaab');
+        return true;
+      }
+      resize();
+      const stars = [];
+      for(let i = 0; i < 150; i++) stars.push({ x: Math.random(), y: Math.random(), r: 0.4 + Math.random() * 1.4, ph: Math.random() * 6.28 });
+      // 第三十四轮 c：鼠标反向视差 —— 鼠标右移星空/地球整体左移（近层大星位移更大），
+      // 与第三部分解体段同款交互；用户指定「侨批飞出之后这一帧开始」生效。
+      // ⭐二一九（用户：这个页面鼠标移动不会造成视角移动）——视差停用：handler 早退，
+      //   spPar 目标恒 0，缓动链自动把残值收敛归零。照片墙页的鼠标视差不受影响（另通道）。
+      const SP_PAR_OFF = true;
+      let spLast = performance.now();
+      const spPar = { tx:0, ty:0, x:0, y:0 };
+      function onSpacePointer(e){
+        if(SP_PAR_OFF) return;
+        spPar.tx = (e.clientX / window.innerWidth) * 2 - 1;
+        spPar.ty = -(e.clientY / window.innerHeight) * 2 + 1;
+      }
+      window.addEventListener('pointermove', onSpacePointer, { passive:true });
+      const earth = new Image();
+      if(initProg !== true) earth.src = 'images/earth-space.webp';
+      // 贴图用于回退；海图主视图按镜头比例实时绘制矢量轮廓。
+      const mapImg = new Image();
+      const mapWidth = 1920, mapHeight = 1080;
+      const geometry = window.qiaopiChartPaths;
+      const chart = geometry && typeof Path2D === 'function' ? {
+        land: new Path2D(geometry.land),
+        grid: new Path2D(geometry.grid),
+        dashes: new Path2D(geometry.dashes)
+      } : null;
+      let paperGrain;
+      if(chart){
+        const grain = document.createElement('canvas');
+        grain.width = grain.height = 128;
+        const grainCtx = grain.getContext('2d');
+        const pixels = grainCtx.createImageData(128, 128);
+        for(let i = 0; i < pixels.data.length; i += 4){
+          const noise = Math.random() - .5;
+          pixels.data[i] = pixels.data[i+1] = pixels.data[i+2] = noise > 0 ? 255 : 0;
+          pixels.data[i+3] = Math.round(Math.abs(noise) * 12);
+        }
+        grainCtx.putImageData(pixels, 0, 0);
+        paperGrain = ctx.createPattern(grain, 'repeat');
+      } else {
+        mapImg.src = 'images/worldmap-asia.webp';
+      }
+      // ⭐ 本轮（用户②）：海图共享变换状态——太空段由云散驱动缩放，旅程段由选期驱动整体→局部聚焦。
+      //   toScreen(u,v) 用与 canvas 绘制【完全相同】的 contain+缩放+焦点公式，保证埠口/航线像素级贴图。
+      window.__mapState = {
+        scale: 1.0, fx: 0.60, fy: 0.52,
+        lock:false, flight:null,
+        regionActive: false, routesOn: false,   // ⭐ 本轮：routesOn=航线开关（选时间确定、埠口冒出后才画）
+        toScreen: function(u, v){
+          const iw = mapWidth, ih = mapHeight;
+          var msc0 = (Math.max(W / iw, H / ih) * 1.30);
+          var bw = iw * msc0, bh = ih * msc0;
+          return { x: W / 2 + this.scale * bw * (u - this.fx), y: H / 2 + this.scale * bh * (v - this.fy) };
+        }
+      };
+      function drawRouteBoat(ctx, x, y, heading){
+        ctx.save();
+        ctx.translate(x,y);
+        ctx.rotate(heading);
+        ctx.beginPath();
+        ctx.moveTo(10,0);
+        ctx.quadraticCurveTo(5,-5,-6,-4.2);
+        ctx.lineTo(-8,-3);
+        ctx.lineTo(-8,3);
+        ctx.lineTo(-6,4.2);
+        ctx.quadraticCurveTo(5,5,10,0);
+        ctx.closePath();
+        ctx.fillStyle = '#81382a';
+        ctx.strokeStyle = '#faedce';
+        ctx.lineWidth = 1.7;
+        ctx.fill();
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.moveTo(5,0);
+        ctx.quadraticCurveTo(1,-3.5,-4,-2.7);
+        ctx.lineTo(-2.5,2.8);
+        ctx.quadraticCurveTo(2,2,5,0);
+        ctx.fillStyle = '#f1ce8f';
+        ctx.fill();
+        ctx.restore();
+      }
+      const routeDuration = 2350;
+      function drawRegionOverlay(ctx, ms, now, data){
+        if(data?.home && (ms.routesOn || (data.preview && W > 720))){
+          ctx.save();
+          ctx.lineJoin = 'round';
+          ctx.lineCap = 'round';
+          for(const [index,port] of data.ports.entries()){
+            const points = port.route.map(point => ms.toScreen(point.x,point.y));
+            const distances = points.slice(1).map((point,i) =>
+              Math.hypot(point.x-points[i].x,point.y-points[i].y));
+            const total = distances.reduce((sum,distance) => sum+distance,0);
+            if(!total) continue;
+            const active = data.ports.length === 1 || data.sel === index;
+            const elapsed = Math.max(0,now-data.started);
+            const progress = data.still ? 1 : Math.min(1,elapsed/routeDuration);
+            ctx.strokeStyle = '#69423040';
+            ctx.lineWidth = 1.3;
+            ctx.setLineDash([4,5]);
+            ctx.beginPath();
+            ctx.moveTo(points[0].x,points[0].y);
+            for(const point of points.slice(1)) ctx.lineTo(point.x,point.y);
+            ctx.stroke();
+
+            if(!active) continue;
+            let remaining = total*progress;
+            let head = points[0], heading = 0;
+            ctx.beginPath();
+            ctx.moveTo(head.x,head.y);
+            for(const [i,distance] of distances.entries()){
+              const from = points[i], to = points[i+1];
+              const step = Math.min(1,remaining/distance);
+              head = {x:from.x+(to.x-from.x)*step,y:from.y+(to.y-from.y)*step};
+              ctx.lineTo(head.x,head.y);
+              remaining -= distance;
+              if(remaining <= 0){
+                heading = Math.atan2(to.y-from.y,to.x-from.x);
+                break;
+              }
+            }
+            ctx.strokeStyle = '#974331';
+            ctx.lineWidth = 2;
+            ctx.shadowColor = '#d9964a';
+            ctx.shadowBlur = 5;
+            ctx.stroke();
+            ctx.shadowBlur = 0;
+            ctx.setLineDash([]);
+            if(progress < 1) drawRouteBoat(ctx,head.x,head.y,heading);
+          }
+          const end = ms.toScreen(data.home.x,data.home.y);
+          ctx.setLineDash([]);
+          ctx.beginPath();
+          ctx.arc(end.x,end.y,5,0,2*Math.PI);
+          ctx.fillStyle = '#f6eddb';
+          ctx.strokeStyle = '#8e382e';
+          ctx.lineWidth = 1.5;
+          ctx.fill();
+          ctx.stroke();
+          if(data.still || now-data.started >= routeDuration){
+            ctx.beginPath();
+            ctx.arc(end.x,end.y,2.2,0,2*Math.PI);
+            ctx.fillStyle = '#8e382e';
+            ctx.fill();
+          }
+          ctx.font = '600 13px "Songti SC","Noto Serif CJK SC","SimSun",serif';
+          ctx.textBaseline = 'middle';
+          ctx.textAlign = 'left';
+          const labelWidth = ctx.measureText(data.home.name).width;
+          const labelX = end.x > labelWidth + 20 ? end.x-11-labelWidth : end.x+11;
+          ctx.fillStyle = '#623424';
+          ctx.fillText(data.home.name,labelX,end.y);
+          ctx.restore();
+        }
+        drawCompass(ctx, 60, H - 60, 30);
+      }
+      function drawCompass(ctx, cx, cy, r){
+        ctx.save();
+        ctx.globalAlpha = 0.85;
+        ctx.strokeStyle = '#6b5230'; ctx.fillStyle = 'rgba(236,224,196,0.5)';
+        ctx.lineWidth = 1.4;
+        ctx.beginPath(); ctx.arc(cx, cy, r, 0, 6.283); ctx.fill(); ctx.stroke();
+        ctx.beginPath(); ctx.arc(cx, cy, r * 0.73, 0, 6.283); ctx.stroke();
+        ctx.fillStyle = '#8f3222';
+        ctx.beginPath(); ctx.moveTo(cx, cy - r * 0.8); ctx.lineTo(cx - 4, cy); ctx.lineTo(cx + 4, cy); ctx.closePath(); ctx.fill();
+        ctx.fillStyle = '#55402a';
+        ctx.beginPath(); ctx.moveTo(cx, cy + r * 0.8); ctx.lineTo(cx - 4, cy); ctx.lineTo(cx + 4, cy); ctx.closePath(); ctx.fill();
+        ctx.fillStyle = '#3a2c1c'; ctx.font = 'bold 11px serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        ctx.fillText('N', cx, cy - r * 0.55);
+        ctx.restore();
+      }
+      // 第二十一轮：全滚轮驱动 —— 起步纯黑，下滑 = 星空浮现 + 地球渐近，停手冻结。
+      // SPACE_WHEEL_K 放慢（1/900→1/1500，约 15 格走完全程），且 prog 现在覆盖
+      // 「黑→星空→推近」整段，实际手感比上一版慢一倍以上。
+      let spaceProg = 0;
+      // 第三十四轮 e 修：滚轮不再直接改 spaceProg（一格跳一步、阶梯感），改写目标值
+      // spaceTarget，渲染帧里 spaceProg 平滑追赶 —— 滚动期间镜头持续推、停手收敛即停。
+      let spaceTarget = 0;
+      if(typeof initProg === 'number'){ spaceProg = spaceTarget = initProg; }   // ⭐ 七十四轮十：回头客直跳地图态
+      const SPACE_WHEEL_K = 1 / 2400;   // 二十三轮 1/1500→1/2400：地球推进再放慢
+      // ⭐ 2026-09-21：云层段（老师需求「下滑到地球的时候 继续下滑 四周出现云层传递的效果」）
+      //   进度口径：spaceProg 1 → 1+CLOUD_SPAN 为穿云段（cloudP = (prog-1)/CLOUD_SPAN）。
+      //   原来到 1 就封顶（地球 0.58 屏占 + 「点击返回」）；现在 1~1.6 继续滚 = 相机下降
+      //   穿入云层，云团从四周涌过（向上流 = 下降体感）+ 地球继续微推近 + 星光被云遮暗。
+      //   可逆性：云的位置是 f(cloudP, now) 的**确定函数**（不积分），滚回去逐帧可复现；
+      //   停手时云仍按 now 缓漂（与 ④ 字迹粒子同一条设计原则）。
+      const GATHER_SPAN = .55;
+      const DISSIPATE_SPAN = .50;
+      const GATHER_END = 1 + GATHER_SPAN;
+      const MAP_END = GATHER_END + DISSIPATE_SPAN;
+      window.__spaceMapProg = MAP_END;
+      if(initProg === true) spaceProg = spaceTarget = MAP_END;               // 地图态进度值
+      // 平滑阶梯（smoothstep）助手 —— 汇聚/消散/包络全用它，保证首尾速度为零（连续体感）
+      const ssv = function(s, a, b){ s = Math.max(0, Math.min(1, (s - a) / (b - a))); return s * s * (3 - 2 * s); };
+      // ⭐ 第六十六轮晚（老师批「云层效果太假了，部落冲突那种」）：弃用半透明径向渐变
+      //   （那种是"薄雾/霞"，飘在黑底上读作脏斑点），改为**不透明多圆簇云团**：
+      //   一次预渲染 3 个变体 sprite —— 每个由 7 个圆叠三遍（灰蓝底影 → 灰白主体 →
+      //   亮白顶部高光），团块感、边沿清晰、有体积，正是 CoC 未探索区域的迷雾云。
+      //   每帧只 drawImage（预渲染纪律），描画 alpha 拉高到 0.5~0.95（近乎实心）。
+      // ⭐ 九十二轮（老师截图意见）：
+      //   ① 「先来小的 再来个大的遮地球」→ 每朵按 dep（深度）排进场档期 st：dep 低=远层小云先到，
+      //      dep 高=近层大云后到，全在白幕全遮（0.52）之前演完；
+      //   ② 大云家位向中央收（遮地球的主体），小云仍全屏散布；
+      //   ③ 「前后用同样的云」→ 全程一套素材；
+      //   ③' 九十二轮晚（老师「不要这种云 用写实的云」）：簇云（圆簇程序画）卡通感重被否，
+      //      换 AI 生成写实云照片（黑底摄影 → 亮度抠底 RGBA，_cloudgen/cut.py 管线），
+      //      images/qiaopi/clouds/cloud-1/2/3.png；程序簇云降级为加载兜底（onload 替换，
+      //      切换发生在太空段黑屏渐亮期，无感）。双底验收：黑底形态完整、白幕/纸底上可见
+      //      （alpha HI=170 抬实心度，否则 unpremultiply 把半透明区推白、白底上隐形）。
+      //      vi 语义化：大云轮换主云(0)/层积(1)、小云专用团云(2) —— 贴合「先小后大」层级。
+      const CLOUDS = [];
+      // ⭐二四六（用户：云没有完全覆盖地球）——30→40 团、团宽 0.16-0.33→0.19-0.38：
+      //   提高全遮期的覆盖密度，缝隙不再漏地球。
+      for(let i = 0; i < 40; i++){
+        const dep = 0.30 + Math.random() * 0.70;   // 深度：近层更大更实
+        const big = dep >= 0.62;                   // 近 38% 算「大云」
+        CLOUDS.push({
+          hx: -0.04 + Math.random() * 1.08,                  // 家位 x（全遮期驻扎位，覆盖全屏）
+          hy: big ? 0.22 + Math.random() * 0.56 : 0.08 + Math.random() * 0.84,   // 大云靠中央带（压地球）
+          r:  0.19 + Math.random() * 0.19,                   // 团宽（屏宽比例）
+          dep: dep,
+          st: (dep - 0.30) / 0.70 * 0.14,                    // 进场起点（0~0.14）：小云先到、大云压轴
+          ph: Math.random() * 6.283,
+          ga: Math.random() * 6.283,                // 汇聚入射方位角（从屏外哪个方向飞进来）
+          gd: 0.85 + Math.random() * 0.55,          // 汇聚起点距屏心距离（≥0.85 = 屏外）
+          da: Math.random() * 6.283,                // 消散出射方位角
+          dd: 0.95 + Math.random() * 0.60,          // 消散终点距屏心距离
+          vi: big ? 0 : 2,                           // 一一三轮：大云全部主云 cloud-1（用户点名去层积），小云专用团云
+          vr: (Math.random() * 5) | 0,               // 九十三轮二：组内变体号（5 裁切/镜像变体，治撞脸）
+          rt: (Math.random() - 0.5) * 0.21           // 九十三轮二：±6° 静态偏转，破「同一张贴图平移」的复制感
+        });
+      }
+      // 写实云照片素材（九十二轮晚）。黑底生成图经 _cloudgen/cut.py 亮度抠底转透明 PNG。
+      const CLOUD_PHOTOS = [
+        'images/qiaopi/clouds/cloud-1.png',   // 大主云（多峰蓬松）
+        'images/qiaopi/clouds/cloud-2.png',   // 横向层积（碎边）
+        'images/qiaopi/clouds/cloud-3.png'    // 小团云（紧凑圆团）
+      ];
+      let cloudSprites = null;
+      function getCloudSprites(){
+        if(cloudSprites) return cloudSprites;
+        // ⚠️ 画布必须给圆簇留足边距：最远端 = 圆心 ± 半径·k + 底影下移，任一越界
+        //    drawImage 就会带出硬切直边（2026-09-21 目检实锤）。当前参数下的极值：
+        //    左 78-57=21 / 右 322+57=379 / 上 93-57=36 / 下 138+17+60=215，全部在 400×220 内。
+        const CW = 400, CH = 220;
+        const rnd2 = function(s){ s = Math.sin(s * 127.1) * 43758.5453; return s - Math.floor(s); };
+        const mk = function(seed){
+          const c = document.createElement('canvas');
+          c.width = CW; c.height = CH;
+          const g2 = c.getContext('2d');
+          const blobs = [];
+          for(let i = 0; i < 7; i++){
+            blobs.push({
+              x: CW * 0.24 + CW * 0.52 * (i / 6) + (rnd2(seed * 7.3 + i) - 0.5) * CW * 0.09,
+              y: CH * 0.52 + (rnd2(seed * 13.7 + i) - 0.5) * CH * 0.20,
+              r: CH * (0.15 + rnd2(seed * 29.1 + i) * 0.11)
+            });
+          }
+          const pass = function(color, dy, k){
+            g2.fillStyle = color;
+            g2.beginPath();
+            blobs.forEach(function(b){
+              g2.moveTo(b.x + b.r * k, b.y + dy);
+              g2.arc(b.x, b.y + dy, b.r * k, 0, 6.283);
+            });
+            g2.fill();
+          };
+          // 晚六配色 → ⭐ 一一二轮纯白化（用户：云为什么有浅蓝色的和白色的 我只要白色的云）：
+          // 底影中性灰、主体白、高光纯白——冷蓝底影在黑星空上仍读出「蓝云」，全部去蓝。
+          pass('rgba(206,206,206,0.55)', CH * 0.075, 1.05);  // 底影（中性灰，压体积）
+          pass('#f0f0f0', 0, 1.0);                            // 主体（白）
+          pass('#ffffff', -CH * 0.07, 0.72);                  // 高光（纯白）
+          return c;
+        };
+        // 九十三轮二：兜底簇云也铺满 15 槽（种子 1~15 各异），照片未就绪时同样不撞脸
+        cloudSprites = [];
+        for(let s = 1; s <= 15; s++) cloudSprites.push(mk(s));
+        // 九十二轮晚：写实云照片 onload 整组替换兜底簇云（进段预建发生在黑屏期，无感）。
+        // 位图未就绪时 drawImage 对未 complete 的 Image 静默跳过，兜底簇云顶住首帧。
+        CLOUD_PHOTOS.forEach(function(src, i){
+          const im = new Image();
+          im.onload = function(){
+            // ⭐ 本次修正（用户：云边缘模糊/被割裂、透明度降到 0，要 100% 不透明）：
+            //   ① 不再裁进云体（去掉 0.72/0.86 窗）——裁窗切口正是截图里「直边裂缝」的真身；
+            //   ② 去掉 destination-in 羽化——羽化把边缘 alpha 拉到 0，正是「透明度降到 0」的来源；
+            //   ③ 整朵绘制，把云体（含边缘）推到 100% 不透明：同源优先像素阈值，file:// 污染则多遍叠加回退。
+            //   变体仍靠 原样 / 镜像 / 两种缩放下采样 拉开差异（均 ≤1，绝不裁切、绝不溢出画布）。
+            try{
+              const iw = im.naturalWidth, ih = im.naturalHeight;
+              const base = document.createElement('canvas');
+              base.width = iw; base.height = ih;
+              // 一一二轮：写实云统一去蓝 + 提亮，15 个变体全部继承
+              const bctx = base.getContext('2d');
+              bctx.filter = 'grayscale(1) brightness(1.1)';
+              bctx.drawImage(im, 0, 0);
+              bctx.filter = 'none';
+              // 5 变体：原样 / 镜像 / 缩 0.86 / 缩 0.86 镜像 / 缩 0.72（均整朵，无裁窗、无羽化）
+              const variants = [
+                { sc:1.00, fx:false },
+                { sc:1.00, fx:true  },
+                { sc:0.86, fx:false },
+                { sc:0.86, fx:true  },
+                { sc:0.72, fx:false }
+              ];
+              variants.forEach(function(d, k){
+                const cw = Math.max(2, Math.round(iw * d.sc)), ch = Math.max(2, Math.round(ih * d.sc));
+                const c2 = document.createElement('canvas');
+                c2.width = cw; c2.height = ch;
+                const g2 = c2.getContext('2d',{willReadFrequently:true});
+                if(d.fx){ g2.translate(cw, 0); g2.scale(-1, 1); }
+                g2.drawImage(base, 0, 0, iw, ih, 0, 0, cw, ch);
+                g2.setTransform(1, 0, 0, 1, 0, 0);
+                // 边缘推到 100% 不透明：同源（预览/http）走像素阈值，file:// 跨域污染则回退多遍叠加
+                let ok = false;
+                try{
+                  const id = g2.getImageData(0, 0, cw, ch), dd = id.data;
+                  for(let p = 3; p < dd.length; p += 4){ if(dd[p] > 16) dd[p] = 255; }
+                  g2.putImageData(id, 0, 0); ok = true;
+                }catch(err){ /* file:// 污染：下方叠加回退 */ }
+                if(!ok){ for(let o = 0; o < 6; o++){ g2.drawImage(c2, 0, 0); } }
+                cloudSprites[i * 5 + k] = c2;
+              });
+            }catch(err){ /* 回退：兑底簇云继续顶位 */ }
+          };
+          im.src = src;
+        });
+        return cloudSprites;
+      }
+      // 进段即预建贴图（~50ms，发生在太空段黑屏渐亮期，无感）。
+      // 九十二轮：写实云 softs 整组删除——径向渐变软边在黑星空上「糊」，用户批「模糊/边缘没抠好」；
+      // 前后全程统一用上面这套硬边簇云（老师「前后用同样的云」）。
+      if(initProg !== true) getCloudSprites();
+      // ⭐ 一〇六轮探针钩子：导出 15 个变体精灵（dataURL）供 PIL 量化羽化/密度验收
+      window.__cloudSpritesDump = function(){
+        return getCloudSprites().map(function(s){ return { w: s.width, h: s.height, data: s.toDataURL('image/png') }; });
+      };
+      // ⭐ 一一三轮探针钩子：云配置 dump（vi 选择逻辑验证——大云应全 0、小云全 2）
+      window.__cloudCfgDump = function(){
+        return CLOUDS.map(function(c){ return { dep: +c.dep.toFixed(2), big: c.dep >= 0.62, vi: c.vi, vr: c.vr }; });
+      };
+      function advanceSpace(pixels){
+        if(!historyFlight && pixels > 0 && spaceTarget >= MAP_END - 0.02 &&
+           window.__journeyOpen && window.__journeyCanAutoOpen && window.__journeyCanAutoOpen()){
+          window.__journeyEnterDirect();
+          return;
+        }
+        spaceTarget = Math.max(0, Math.min(MAP_END, spaceTarget + pixels * SPACE_WHEEL_K));
+      }
+      function onSpaceWheel(e){
+        if(!window.__spaceActive || !flightVisible || window.__journeyLocked?.()) return;
+        if(e.cancelable) e.preventDefault();
+        e.stopPropagation();
+        advanceSpace(e.deltaY * (e.deltaMode === 1 ? 16 : (e.deltaMode === 2 ? innerHeight : 1)));
+      }
+      let lastTouchY = null;
+      function beginSpaceTouch(e){lastTouchY=e.touches.length===1?e.touches[0].clientY:null;}
+      function onSpaceTouch(e){
+        if(!window.__spaceActive || !flightVisible || window.__journeyLocked?.()) return;
+        if(e.cancelable) e.preventDefault();
+        if(e.touches.length !== 1 || lastTouchY === null) return;
+        const y = e.touches[0].clientY;
+        advanceSpace((lastTouchY - y) * 3);
+        lastTouchY = y;
+      }
+      window.addEventListener('touchstart',beginSpaceTouch,{passive:true});
+      window.addEventListener('wheel', onSpaceWheel, { passive: false, capture: true });
+      window.addEventListener('touchmove', onSpaceTouch, { passive: false, capture: true });
+      window.__spaceProg = function(){ return spaceProg; };   // 探针钩子
+      function exitSpace(){
+        if(!window.__spaceActive) return;
+        window.__spaceActive = false;
+        // 先清 Part 3 的陈旧悬停态：本次退场点击会继续冒泡到 window 的阶段卡监听，
+        // 不清的话「spaceActive 已 false + 悬停态还是真」会让退场点击二次触发隧道。
+        /* standalone：无第三部分阶段卡，跳过阅卡计数 */
+        window.removeEventListener('resize', resize);
+        window.removeEventListener('wheel', onSpaceWheel, true);
+        window.removeEventListener('touchmove', onSpaceTouch, true);
+        window.removeEventListener('touchstart',beginSpaceTouch);
+        window.removeEventListener('pointermove', onSpacePointer);   // 第三十四轮 c：清视差监听
+        window.removeEventListener('message',revealFlight);
+        if(lastFlightAudio !== null) window.__sfx?.cloudStop?.(480);
+        cv.remove();
+        window.__fxPause = false;                  // 解冻主 tick + 墙 loop
+        document.body.classList.remove('fx-hush'); // 恢复漂浮动画
+        // ⭐一一六轮十三：退场回到墙/开屏页，导航圆点刷新（墙/标题态下应保持隐藏）
+        if(window.__updateNavDotsVisibility) window.__updateNavDotsVisibility();
+        // 第十五轮 C：退场统一走 exitPifen 完整恢复链（回顶 + 照片墙重激活 + resetTo），
+        // 无论入口是倒流还是第三部分阶段卡——否则停在 Part 3 滚动位会与墙状态打架。
+        if(window.__exitPifenToGallery) window.__exitPifenToGallery();
+        if(window.parent !== window){ window.parent.postMessage({type:'qiaopi-part4-exit'}, '*'); return; }
+        startSpace(); // 独立预览时重新开始
+      }
+      // ⭐ 第四部分接入：地图态（云散尽 spaceTarget≈满）点击 = 启程进第四部分；
+      //    其余进度点击仍 = 返回开屏页（原交互保留）。
+      // ⭐ 七十四轮十：启程改走「文字浮现于地图 + 地图渐模糊」过渡。
+      cv.addEventListener('click', function(){
+        if(historyFlight || window.__journeyLocked() || spaceProg<MAP_END-.015) return;
+        window.__journeyEnterDirect();
+      });
+      window.addEventListener('keydown', function esKey(e){
+        // ⭐ 第四部分激活期间让位：ESC 归 journey（先注册的这里若 exitSpace 会把页面带回开屏）
+        if(window.__journeyLocked && window.__journeyLocked()) return;
+        if(historyFlight && flightVisible && ['ArrowDown','PageDown',' ','ArrowUp','PageUp'].includes(e.key)){
+          e.preventDefault();
+          const step=e.key==='ArrowUp'||e.key==='PageUp'?-.22:.22;
+          spaceTarget=Math.max(0,Math.min(MAP_END,spaceTarget+step));
+        }
+        if(window.__spaceActive && !historyFlight && e.key === 'Escape'){ window.removeEventListener('keydown', esKey); exitSpace(); }
+      });
+      const deliveryDialog=document.getElementById('jpDelivery');
+      const letterDialog=document.getElementById('jpLetterDesk');
+      let lastStillMapKey = '';
+      function frame(now){
+        if(!window.__spaceActive) return;
+        if(deliveryDialog.open || letterDialog.classList.contains('sealing')){
+          spLast=now;
+          requestAnimationFrame(frame);
+          return;
+        }
+        // Resizing clears the canvas, so resize only on a frame that can redraw it.
+        if(resize()) lastStillMapKey = '';
+        // 反向视差缓动（鼠标右移 → spPar.x 为负 → 星空/地球向左偏）
+        // 第三十四轮 d 修：0.05 基准实测仅 60px「效果不够明显」→ 0.11（近层星 ~155px）
+        const spdt = Math.min(0.05, Math.max(0.001, (now - spLast) / 1000)); spLast = now;
+        // 第三十四轮 e：镜头平滑追赶滚轮目标 —— 滚动期间持续推进、停手收敛即停
+        spaceProg += (spaceTarget - spaceProg) * Math.min(1, spdt * 4.5);
+        if(historyFlight && !flightFinished && spaceTarget===MAP_END && MAP_END-spaceProg<.015){
+          spaceProg=MAP_END;
+          flightFinished=true;
+          window.__sfx?.arrival?.();
+          window.__journeyEnterDirect();
+        }
+        // ⭐ 第四部分入口：太空段接管期间主 tick 已冻结（__fxPause），入口显隐由本循环每帧驱动——
+        //    云散地图全显（spaceTarget≈满）= 入口浮现。scrollTarget>0.995 的主 tick 通道在此路径
+        //    永不成立（scrollY 冻结在进入太空段时的位置），那是「用户看不到第四部分」的根因之一。
+        if(window.__journeyTick) window.__journeyTick(spaceTarget >= MAP_END - 0.02);
+        // ⭐ 七十四轮十：到过地图 = 记回头客标志（此后倒流直返地图，不再重播隧道）
+        if(spaceTarget >= MAP_END - 0.02) window.__hasReachedMap = true;
+        window.__spaceProgTarget = spaceTarget;   // 探针钩子
+        // 云层进度：汇聚(0→0.55) → 全遮保持(0.55，文字阶段云不动) → 消散(0.55→1 露地图)
+        let cloudP;
+        if(spaceProg <= GATHER_END){
+          cloudP = ((spaceProg - 1) / GATHER_SPAN) * 0.55;            // 0→0.55 汇聚
+        } else {
+          cloudP = 0.55 + ((spaceProg - GATHER_END) / DISSIPATE_SPAN) * 0.45;  // 0.55→1 消散
+        }
+        cloudP = Math.max(0, Math.min(1, cloudP));
+        window.__spaceCloud = cloudP;             // 探针钩子
+        const ms = window.__mapState;
+        const route = ms?.regionActive ? window.__getRegionRoutes?.() : null;
+        const routeMoving = route?.home && (ms.routesOn || (route.preview && W > 720))
+          && !route.still && now - route.started < routeDuration;
+        // 海图和航线停稳后沿用当前画布，避免每帧重画矢量海岸和港口标签。
+        const stillMap = cloudP === 1 && window.__journeyLocked() && !notifyAtlasReady
+          && !ms?.flight && !routeMoving && (chart || mapImg.naturalWidth);
+        const mapKey = stillMap
+          ? [W,H,DPR,ms?.scale,ms?.fx,ms?.fy,ms?.lock,ms?.regionActive,ms?.routesOn,route?.started,route?.sel,route?.preview].join(',')
+          : '';
+        if(mapKey && mapKey === lastStillMapKey){
+          requestAnimationFrame(frame);
+          return;
+        }
+        lastStillMapKey = mapKey;
+        // 晚六云密度包络：0→0.26 汇聚升密（九十二轮对齐分期进场时序）、0.30~0.60 全遮平台、0.62→0.98 消散降密
+        const cEnv = ssv(cloudP, 0, 0.26) * (1 - ssv(cloudP, 0.62, 0.93));
+        if(fliesThroughClouds && flightVisible && !flightFinished && !window.__journeyLocked()){
+          if(cloudP >= .025){
+            if(lastFlightAudio === null || now - lastFlightAudio >= 100){
+              lastFlightAudio = now;
+              window.__sfx?.cloudMix?.(cloudP);
+            }
+          } else if(lastFlightAudio !== null){
+            lastFlightAudio = null;
+            window.__sfx?.cloudStop?.(75);
+          }
+        }
+        const spk = Math.min(1, spdt * 5.5);
+        spPar.x += ((-spPar.tx * 0.11) - spPar.x) * spk;
+        spPar.y += ((-spPar.ty * 0.075) - spPar.y) * spk;
+        ctx.fillStyle = '#020204';
+        ctx.fillRect(0, 0, W, H);
+        // 第二十一轮：星空亮度随 spaceProg 渐现（起步纯黑，下滑才亮起）；推近时星星向外微漂
+        // 云层段：星光被云遮暗（最多暗 45%，与 cEnv 同步）
+        const sa = Math.max(0, Math.min(1, spaceProg * 1.6)) * (1 - 0.45 * cEnv);
+        const push = Math.min(1, spaceProg);
+        const pe = push < 0.5 ? 2 * push * push : 1 - Math.pow(-2 * push + 2, 2) / 2;
+        const drift = 1 + pe * 0.35;
+        ctx.fillStyle = '#dfe6ff';
+        stars.forEach(function(s){
+          const depth = 0.4 + 0.9 * (s.r / 1.8);      // 大星=近层，位移更大
+          const dx = (s.x - 0.5) * drift + 0.5 + spPar.x * depth;
+          const dy = (s.y - 0.5) * drift + 0.5 + spPar.y * depth;
+          const tw = 0.55 + 0.45 * Math.sin(now / 700 + s.ph);
+          ctx.globalAlpha = sa * tw;
+          ctx.fillRect(dx * W, dy * H, s.r, s.r);
+        });
+        ctx.globalAlpha = 1;
+        // 地球：起步不可见（纯黑），随推进 0→0.58 屏占渐近；大气辉光包边
+        // 九十三轮二（用户：穿云期地球完全不动不放大，太死）：恢复**克制版**运动 ——
+        //   推近 +0.055 屏占（原 0.10 的 55%）+ 轻微下坠 0.055H：读作「正在下降穿过
+        //   大气层」，不再是九十二轮怼着镜头冲的感觉。
+        // 晚六：cloudP≥0.55 后停画地球 —— 全遮白幕下已换景（省一帧贴图开销，防白幕后露边）
+        const es = pe * 0.58 + cloudP * 0.055;
+        const er = Math.min(W, H) * 0.5 * es;
+        if(er > 2 && cloudP < 0.55){
+          const cx = W * (0.5 + spPar.x * 0.85), cy = H * (0.5 + spPar.y * 0.6 + cloudP * 0.055);   // 九十三轮二：+下坠分量
+          const g = ctx.createRadialGradient(cx, cy, er * 0.9, cx, cy, er * 1.25);
+          g.addColorStop(0, 'rgba(110,170,255,' + (0.35 + 0.10 * cEnv).toFixed(3) + ')');   // 九十三轮 0.2→0.10：半透明云里透出的辉光减弱（全息片观感根治之一）
+          g.addColorStop(1, 'rgba(110,170,255,0)');
+          ctx.fillStyle = g;
+          ctx.fillRect(cx - er * 1.3, cy - er * 1.3, er * 2.6, er * 2.6);
+          if(earth.complete && earth.naturalWidth){
+            ctx.save();
+            ctx.beginPath(); ctx.arc(cx, cy, er, 0, 6.283); ctx.clip();
+            // 生成图的地球盘面只占画幅 ~82%，放大 1.25 倍让盘面撑满裁剪圆（否则露一圈图底黑环）
+            const eg = er * 1.25;
+            ctx.drawImage(earth, cx - eg, cy - eg, eg * 2, eg * 2);
+            ctx.restore();
+          } else {
+            const g2 = ctx.createRadialGradient(cx - er * 0.3, cy - er * 0.35, er * 0.2, cx, cy, er);
+            g2.addColorStop(0, '#7fb2e8'); g2.addColorStop(0.6, '#2f6db8'); g2.addColorStop(1, '#0b2a56');
+            ctx.fillStyle = g2;
+            ctx.beginPath(); ctx.arc(cx, cy, er, 0, 6.283); ctx.fill();
+          }
+        }
+        // ⭐二四六（用户：云没完全盖住地球）——云隙白雾垫层：地球之后、云之前画一层
+        //   大尺度白雾（radial，中心浓边缘淡），alpha 随汇聚进度升起——补云与云之间的缝，
+        //   地球不再从缝隙漏出；cloudP≥0.62 撤净（不挡白幕/消散期地图露出）。
+        const hzA = cEnv * 0.42 * ssv(cloudP, 0.05, 0.34) * (1 - ssv(cloudP, 0.50, 0.62));
+        if(hzA > 0.004){
+          const hg = ctx.createRadialGradient(W / 2, H * 0.5, 0, W / 2, H * 0.5, Math.max(W, H) * 0.62);
+          hg.addColorStop(0, 'rgba(238,244,250,' + hzA.toFixed(3) + ')');
+          hg.addColorStop(1, 'rgba(238,244,250,0)');
+          ctx.fillStyle = hg;
+          ctx.fillRect(0, 0, W, H);
+        }
+        // ⭐ 一一六轮四：地球段常驻基础云整层删除（用户：「下滑还没结束地球周围就已经
+        //   出现云了，不要这样」）——云只在穿云段（cloudP>0）出现，地球段保持裸露星空。
+        // 晚六：消散露出的世界地图（亚洲区域）—— 画在云层**之前**（散开的云盖在图上）。
+        //   第七十四轮五 b（用户：地图放不全）：cover 在窗口实际高度不足 1080 时上下裁地图
+        //   （典型 950px 高窗口裁 ~12%）→ 改 contain 完整显示，纸底色先铺满屏补边——
+        //   海洋调色后已是纸色（#ece0c4 系），补边无痕；16:9 视口观感与旧版一致。
+        // ⭐ 本轮：云层解体后露出地图；「局部→整体」已移到旅程段做（太空段只负责露图+停在局部，
+        //   黑场前后由同一段缩放衔接，杜绝「两张地图」观感）。z 恒为 2.4(局部·福建广东)，不再随下滑缩放。
+        //   焦点 fx/fy 目验待微调。
+        /* ⭐ 本轮（用户①修正）：云层解体即露出世界地图，并同步做「局部→整体」(z:2.4→1)，
+           让缩放随云散一气呵成；太空段先把地图演出来，杜绝纸面空白 / 提前模糊地图。 */
+        if((chart || (mapImg.complete && mapImg.naturalWidth)) && cloudP > 0.52){
+          const iw = mapWidth, ih = mapHeight;
+          const msc0 = (Math.max(W / iw, H / ih) * 1.30);            // contain 基准
+          const bw = iw * msc0, bh = ih * msc0;
+          // ⭐ 本轮（用户②）：地图缩放/焦点改走共享状态 __mapState——太空段由云散驱动，旅程段由选期聚焦驱动
+          if(ms && !ms.lock){
+            ms.scale = 2.4 - 1.4 * ssv(cloudP, 0.55, 1.0);
+            ms.fx = 0.60; ms.fy = 0.52;
+          }
+          const flight = ms && ms.flight;
+          let flightDone = false;
+          if(flight){
+            const p = flight.duration ? Math.max(0, Math.min(1, (now - flight.start) / flight.duration)) : 1;
+            const t = p * p * (3 - 2 * p), u = 1 - t;
+            ms.scale = flight.zoom * Math.pow(flight.targetZoom / flight.zoom, t);
+            ms.fx = u*u*flight.x + 2*u*t*flight.through.x + t*t*flight.point.x;
+            ms.fy = u*u*flight.y + 2*u*t*flight.through.y + t*t*flight.point.y;
+            if(flight.approach && p >= .74){
+              const approach = flight.approach;
+              flight.approach = null;
+              approach();
+            }
+            flightDone = p === 1;
+          }
+          const fx = (ms ? ms.fx : 0.60), fy = (ms ? ms.fy : 0.52);
+          const Fx = (fx - 0.5) * bw, Fy = (fy - 0.5) * bh;
+          const z = (ms ? ms.scale : 1.0);
+          const mA = ssv(cloudP, 0.52, 0.73);
+          ctx.globalAlpha = mA;
+          ctx.fillStyle = chart ? paperLight : '#ece0c4';
+          ctx.fillRect(0, 0, W, H);
+          ctx.save();
+          ctx.translate(W / 2 - z * (Fx + bw / 2), H / 2 - z * (Fy + bh / 2));
+          if(chart){
+            const magnification = z * msc0;
+            ctx.scale(magnification, magnification);
+            ctx.fillStyle = '#cdbb91';
+            ctx.fill(chart.land, 'evenodd');
+            ctx.lineJoin = 'round';
+            ctx.strokeStyle = '#766142';
+            ctx.lineWidth = Math.min(2.1, .96 * magnification) / magnification;
+            ctx.stroke(chart.land);
+            ctx.strokeStyle = '#8c785a55';
+            ctx.lineWidth = Math.min(.85, .7 * magnification) / magnification;
+            ctx.stroke(chart.grid);
+            ctx.lineCap = 'round';
+            ctx.strokeStyle = '#87583a';
+            ctx.lineWidth = Math.min(2.7, 1.8 * magnification) / magnification;
+            ctx.stroke(chart.dashes);
+          } else {
+            ctx.drawImage(mapImg, 0, 0, z * bw, z * bh);
+          }
+          ctx.restore();
+          if(paperGrain){
+            ctx.fillStyle = paperGrain;
+            ctx.fillRect(0, 0, W, H);
+          }
+          ctx.globalAlpha = 1;
+          // ⭐ 本轮（用户②）：航线+罗盘改画在 canvas（屏幕坐标系），与 canvas 地图同一变换，根绝「第二张地图坐标对不上」；仅海图屏激活时绘制
+          if(ms && ms.regionActive) drawRegionOverlay(ctx, ms, now, route);
+          if(window.__layoutRegionPorts) window.__layoutRegionPorts();
+          if(flightDone){
+            ms.flight = null;
+            if(flight.done) flight.done();
+          }
+        }
+        // ⭐ 晚六（2026-09-22）：穿云叙事三段式 —— 汇聚 → 全遮 → 消散，露出世界地图。
+        //   位置 = f(cloudP, now) 纯函数（滚回去逐帧可复现）；停手时云按 now 微起伏。
+        //   ① 汇聚：分期进场（九十二轮）——每朵按 st 排档期，小云 0→0.26 先到、大云 0.14→0.40 压轴；
+        //   ② 全遮：近满屏白云海 + 白幕兜底（0.40 起幕，换景在其下完成，地球→地图）；
+        //   ③ 消散：镜像分期——小云先散露地图、大云收尾让开，素材与汇聚同一套（老师「前后用同样的云」）。
+        //   画在地球/地图**之后** = 云层介于镜头与景物之间。
+        if(cEnv > 0.002 || cloudP < 1){
+          const sps = getCloudSprites();
+          CLOUDS.forEach(function(c){
+            const wob = Math.sin(now / 3800 + c.ph) * 0.010;   // 停手微起伏（确定函数；九十三轮 0.018→0.010：晃幅减半，果冻感降）
+            const tGc = ssv(cloudP, c.st, c.st + 0.26);        // 本朵汇聚进度（分期）
+            const tDc = ssv(cloudP, 0.55 + c.st * 0.4, 0.95);  // 本朵消散进度（镜像分期）
+            let px, py;
+            if(cloudP <= 0.55){
+              // 汇聚：屏外起点 → 家位
+              const ox = 0.5 + Math.cos(c.ga) * c.gd, oy = 0.5 + Math.sin(c.ga) * c.gd;
+              px = ox + (c.hx - ox) * tGc + wob;
+              py = oy + (c.hy - oy) * tGc + wob * 0.6;
+            } else {
+              // 消散：家位 → 屏外终点
+              const qx = 0.5 + Math.cos(c.da) * c.dd, qy = 0.5 + Math.sin(c.da) * c.dd;
+              px = c.hx + (qx - c.hx) * tDc + wob;
+              py = c.hy + (qy - c.hy) * tDc + wob * 0.6;
+            }
+            const spr = sps[(c.vi | 0) * 5 + (c.vr | 0)] || sps[0];   // 九十三轮二：15 池取变体
+            // 九十二轮尺寸分级：小云显著小于大云（dep 0.3→×1.25、dep 1.0→×2.05），「先小后大」读得出层级
+            const w2 = c.r * W * (0.9 + c.dep * 1.15);
+            const h2 = w2 * (spr.height / spr.width);
+            // alpha：汇聚途中渐实（九十三轮 0.30→0.52 起步 / 0.60→0.78 基线：云更早更实地
+            //   遮住地球与辉光，治「地球透过云发光」的全息片观感）× 深度 × 包络；消散随本朵进度渐隐
+            //   ⭐ 一〇六轮：基线 0.52→0.62 起步（配 a¹ 还原密度的贴图，汇聚中段不再稀薄）
+            //   ⭐ 一一六轮四（用户：云透明度不够、要能遮住地球）：基线 0.78+0.32dep →
+            //   **0.90+0.10dep**（深度差抹平、全体近不透明），进实窗 0.62+0.38tGc →
+            //   **0.78+0.22tGc**（提前吃满）——云一到就基本实心，缝隙不再漏地球。
+            const a = Math.min(1, cEnv * (0.90 + 0.10 * c.dep) * (0.78 + 0.22 * tGc)) * (1 - tDc);
+            const margin = Math.hypot(w2,h2)*0.5;
+            if(a <= 0.004 || px*W+margin<0 || px*W-margin>W || py*H+margin<0 || py*H-margin>H) return;
+            ctx.globalAlpha = a;
+            if(c.rt){   // 九十三轮二：每朵 ±6° 静态偏转（setTransform 免 save/restore）
+              const ca = Math.cos(c.rt), sa = Math.sin(c.rt);
+              ctx.setTransform(ca * DPR, sa * DPR, -sa * DPR, ca * DPR, px * W * DPR, py * H * DPR);  // ⭐ 本轮：绝对变换须带 DPR，否则云会缩到左上角
+              ctx.drawImage(spr, -w2 / 2, -h2 / 2, w2, h2);
+              ctx.setTransform(DPR, 0, 0, DPR, 0, 0);      // ⭐ 本轮：云后还原 DPR 基准，后续绘制不偏
+            } else {
+              ctx.drawImage(spr, px * W - w2 / 2, py * H - h2 / 2, w2, h2);
+            }
+          });
+          ctx.globalAlpha = 1;
+          // 底部薄雾：随云密度升起（下降体感），消散期随 cEnv 退去
+          const fh = H * 0.3 * cEnv;
+          if(fh > 2){
+            const fg = ctx.createLinearGradient(0, H - fh, 0, H);
+            fg.addColorStop(0, 'rgba(228,236,246,0)');
+            fg.addColorStop(1, 'rgba(228,236,246,' + (0.20 * cEnv).toFixed(3) + ')');
+            ctx.fillStyle = fg;
+            ctx.fillRect(0, H - fh, W, fh);
+          }
+          // 全屏白幕兜底：全遮期把地球彻底盖死（换景在其下完成），消散期揭掉露地图。
+          // 没有它，30 团云之间的缝隙可能漏出地球（「遮住」不达标）。
+          // 白幕 0.30 才起步：汇聚前半程保持黑底反差，「云从四周飞进来」的过程看得见。
+          // 九十二轮：白幕 0.40 起步（原 0.30）——把「小云先到 → 大云压轴」的过程完整亮在
+          //   黑底前，大云到位（0.40）白幕才接管遮地球；消散揭幕窗口不变。
+          // ⭐ 一一六轮四：白幕起步 0.40→**0.34**、吃满 0.52→**0.46**——云一成形白幕马上
+          //   接管盖死地球（用户：「先遮住地球，然后再屏幕白光遮挡」的先后感更连贯）。
+          // ⭐二四六：白幕起步 0.34→**0.24**、吃满 0.46→**0.38**（配合云隙垫层，
+          //   地球更早被盖死——用户实测缝隙漏地球）。
+          const veilA = ssv(cloudP, 0.24, 0.38) * (1 - ssv(cloudP, 0.58, 0.80));
+          if(veilA > 0.002){
+            const vg = ctx.createRadialGradient(W / 2, H / 2, Math.min(W, H) * 0.08, W / 2, H / 2, Math.max(W, H) * 0.75);
+            vg.addColorStop(0, 'rgba(240,245,251,' + (0.97 * veilA).toFixed(3) + ')');
+            vg.addColorStop(1, 'rgba(224,232,243,' + (0.90 * veilA).toFixed(3) + ')');
+            ctx.fillStyle = vg;
+            ctx.fillRect(0, 0, W, H);
+          }
+        }
+        // 提示文案：全程只引导「继续下滑」（不剧透会出现什么）；终点才提示进入旅程
+        // ⭐ 本轮：提示词只写「继续下滑↓」（不剧透、不提进入旅程）；字号归正文级（等级制度：引导提示词=body）
+        const fsBody = Math.max(15, Math.min(16, Math.round(W * 0.012)));   // 对应 --fs-body: clamp(15px,1.2vw,16px)
+        let prompt = '继续下滑 ↓';
+        const onDark = spaceProg < 1;
+        ctx.globalAlpha = 0.34 + 0.22 * Math.sin(now / 600);
+        ctx.fillStyle = onDark ? 'rgba(230,225,210,0.9)' : 'rgba(20,20,20,0.9)';
+        ctx.font = fsBody + 'px "Sarasa Gothic SC","SimSun",serif';
+        ctx.textAlign = 'center';
+        if(flightVisible && !window.__journeyLocked()) ctx.fillText(prompt, W / 2, H - 48);
+        ctx.globalAlpha = 1;
+        if(notifyAtlasReady && cloudP === 1 && document.getElementById('jrEraCol').classList.contains('tl-in')){
+          notifyAtlasReady = false;
+          window.parent.postMessage({type:'qiaopi-atlas-ready'},'*');
+        }
+        requestAnimationFrame(frame);
+      }
+      requestAnimationFrame(frame);
+    }
+
+  /* 打开即进入太空段，与原站效果一致 */
+  var routeParams = new URLSearchParams(location.search);
+  var directAtlas = routeParams.has('atlas');
+  var coverAtlas = directAtlas && window.parent !== window &&
+    ['cover-frame','history-frame'].includes(routeParams.get('entry'));
+  var historyFlight = coverAtlas && routeParams.get('entry')==='history-frame' && routeParams.get('earth')==='1';
+  startSpace(directAtlas && !historyFlight ? true : undefined, coverAtlas && !historyFlight, historyFlight);
+  if(directAtlas && !historyFlight) window.__journeyEnterDirect();
+  </script>
+  <script src="qiaopi-sfx.js"></script>
+</body>
+</html>

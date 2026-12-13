@@ -1,0 +1,564 @@
+@font-face {
+  font-family:"Qiaopi Delivery Labels";
+  src:url("vendor/qiaopi-delivery-labels.woff2") format("woff2");
+  font-weight:400;
+  font-display:swap;
+}
+#jpDelivery {
+  position:fixed;
+  inset:0;
+  width:100%;
+  height:100%;
+  max-width:none;
+  max-height:none;
+  margin:0;
+  padding:0;
+  border:0;
+  overflow:hidden;
+  background:#000;
+  color:#f1e6d2;
+  font-family:"Qiaopi WenKai","KaiTi","Songti SC",serif;
+}
+#jpDelivery::backdrop {background:#000;}
+#jpDelivery [hidden] {display:none!important;}
+#jpLetterDesk .jp-letter-send {margin-left:auto;}
+#jpLetterDesk .jp-letter-send[hidden] {display:none;}
+.jp-delivery-frame,.jp-delivery-shot,.jp-delivery-shade {position:absolute;inset:0;}
+.jp-delivery-frame {isolation:isolate;}
+.jp-delivery-shot {overflow:hidden;opacity:var(--shot-opacity,1);}
+.jp-delivery-sea {background:#244347;}
+.jp-delivery-sea canvas {display:block;width:100%;height:100%;cursor:grab;touch-action:none;}
+.jp-delivery-sea canvas.is-dragging {cursor:grabbing;}
+.jp-sea-navigation {
+  position:absolute; right:clamp(16px,4.6vw,72px);
+  bottom:max(21px,calc(env(safe-area-inset-bottom) + 9px));
+  display:flex; gap:10px; align-items:center;
+  font-size:clamp(13px,1.7vw,16px);
+  color:#faeacf; text-shadow:0 1px 7px #000;
+}
+.jp-sea-compass {
+  display:block; position:relative; width:52px; height:52px; flex:none;
+  border:1px solid #c5b18b88; border-radius:50%;
+  background:#10191bc7; box-shadow:0 1px 10px #08101170;
+}
+.jp-sea-rose {display:block; position:absolute; inset:0; font:11px/1.02 system-ui,sans-serif;}
+.jp-sea-rose :is(b,i) {position:absolute; font-style:normal; font-weight:500;}
+.jp-sea-rose b {top:3px; left:50%; translate:-50% 0; color:#fbb590;}
+.jp-sea-rose i:nth-of-type(1) {right:3px; top:50%; translate:0 -50%;}
+.jp-sea-rose i:nth-of-type(2) {bottom:3px; left:50%; translate:-50% 0;}
+.jp-sea-rose i:nth-of-type(3) {left:3px; top:50%; translate:0 -50%;}
+.jp-sea-rose::after {
+  content:''; position:absolute; inset:15px 21px;
+  background:linear-gradient(#e09676 50%,#cabc9c 50%);
+  clip-path:polygon(50% 0,100% 50%,50% 100%,0 50%);
+}
+.jp-sea-weather {
+  position:absolute; right:clamp(16px,4.6vw,72px); top:clamp(81px,13vh,133px);
+  color:#efe4ce; font-size:14px; text-shadow:0 1px 7px #000; pointer-events:none;
+}
+.jp-sea-bearing span {display:inline-block; color:#f6cb87; font:600 20px/1 system-ui,sans-serif;}
+.jp-sea-recenter {font-size:inherit;}
+/* ⭐2026-12-10：三维海景不可用时的降级画面（无图、纯 CSS 分层）——
+   旧降级态只有纯色底 + 一行「正在加载」字样，像加载失败；现在给出有设计的
+   海天/水线/船影剪影，让降级也是「一眼看得出是海路」的完整画面，
+   时间轴与字幕照常推进，观众不会误以为卡死。仅在 canvas 隐藏（3D 失败）时显示。 */
+.jp-delivery-sea:has(.jp-sea-gl[hidden])::before,
+.jp-delivery-sea:has(.jp-sea-gl[hidden])::after {
+  content:""; position:absolute; left:0; right:0; pointer-events:none;
+}
+/* 海天渐变 + 水线 */
+.jp-delivery-sea:has(.jp-sea-gl[hidden])::before {
+  top:0; bottom:0;
+  background:
+    linear-gradient(180deg, #6b8a8c 0%, #3c6266 38%, #244347 52%, #162f34 100%);
+}
+/* 远处船影剪影（带轻微呼吸，避免死画面的观感） */
+.jp-delivery-sea:has(.jp-sea-gl[hidden])::after {
+  left:50%; top:56%; width:clamp(160px,26vw,420px); height:clamp(52px,9vw,140px);
+  transform:translate(-50%,-50%); right:auto;
+  /* 三程量级：木船 < 红头船 < 轮船（由 qiaopi-delivery.js 按 leg 写入） */
+  scale:var(--jp-sea-boat-scale,1);
+  background:
+    linear-gradient(180deg, transparent 0 42%, rgba(10,24,26,.72) 42% 46%, transparent 46%),
+    radial-gradient(ellipse 60% 100% at 50% 100%, rgba(10,24,26,.78) 0 60%, transparent 62%);
+  animation:jp-sea-fallback-drift 8s ease-in-out infinite;
+}
+@keyframes jp-sea-fallback-drift{
+  0%,100%{ transform:translate(-50%,-50%); opacity:.8; }
+  50%    { transform:translate(-52%,-53%); opacity:1; }
+}
+.jp-sea-status {
+  position:absolute; inset:47% 16px auto; text-align:center; font-size:16px;
+  z-index:2; color:rgba(240,232,214,.92); letter-spacing:.12em;
+  text-shadow:0 1px 3px rgba(0,0,0,.7), 0 0 12px rgba(0,0,0,.5);
+}
+.jp-delivery-road {
+  background:#8a7e5e; isolation:isolate;
+  --bike-width:clamp(155px,25vw,410px);
+  --bike-height:min(34vh,320px);
+  --bike-visual-height:min(var(--bike-height),calc(var(--bike-width)*500/585));
+  --home-gutter:clamp(12px,2vw,32px);
+}
+.jp-road-transfer {
+  position:absolute; z-index:3; left:29%; top:70%; translate:-50% -50%;
+  max-width:calc(100% - 32px); min-height:44px; padding:8px 18px;
+  color:#fff0d8; background:#31261de8; border:1px solid #bd9d73;
+  font:inherit; cursor:pointer;
+}
+.jp-road-transfer:focus-visible {outline:2px solid #fff0d8; outline-offset:3px;}
+#jpDelivery[data-scene="train"] .jp-road-transfer {left:50%;}
+#jpDelivery[data-scene="cycle"] .jp-road-transfer {left:50%; top:53%;}
+#jpDelivery[data-scene="cycle"]:has(.jp-road-bubble:not([hidden])) .jp-road-transfer {
+  top:auto; bottom:max(64px,9vh); translate:-50% 0;
+}
+.jp-road-bubble {
+  position:absolute; z-index:2; left:var(--bubble-x,50%); top:var(--bubble-y,50%);
+  translate:-50% -100%; box-sizing:border-box; width:max-content; max-width:min(310px,68vw);
+  margin:0; padding:10px 13px; border:1px solid #a68d6f; border-radius:7px;
+  background:#fff4df; color:#382b20; box-shadow:0 4px 13px #221b1770;
+  font:400 clamp(15px,1.4vw,19px)/1.5 "Qiaopi WenKai","Microsoft YaHei",sans-serif;
+  pointer-events:none;
+}
+.jp-road-bubble[data-speaker="family"] {background:#f6ead4;}
+.jp-road-bubble::after {
+  content:""; position:absolute; top:100%; left:var(--bubble-tail,50%); width:10px; height:10px;
+  background:inherit; border-right:1px solid #a68d6f; border-bottom:1px solid #a68d6f;
+  transform:translate(-50%,-5px) rotate(45deg);
+}
+.jp-road-bubble-speaker {position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%);}
+.jp-delivery-subtitle:empty {display:none;}
+.jp-delivery-landscape {
+  position:absolute; inset:0 auto 0 0; width:1800%;
+  transform:translate3d(var(--road-pan,0px),0,0);
+  pointer-events:none;
+}
+.jp-delivery-landscape > img {
+  position:absolute; inset:0 auto 0 calc(var(--section)*6.15%); width:7.25%; height:100%;
+  object-fit:cover; object-position:center 67%;
+}
+.jp-delivery-landscape > img + img {mask-image:linear-gradient(90deg,transparent,black 15%);}
+.jp-road-tracks {
+  position:absolute; left:var(--track-left,-10%); width:110%; bottom:calc(var(--road-foot,15%) - 14px);
+  height:28px; pointer-events:none;
+  background:
+    linear-gradient(#5b5350,#a49a81 32%,#423b33 45%) 0 58% / 100% 5px no-repeat,
+    linear-gradient(#5e5650,#ada18c 35%,#494238 49%) 0 89% / 100% 6px no-repeat,
+    repeating-linear-gradient(119deg,#544334 0 14px, #77614a 14px 17px, transparent 17px 38px)
+      var(--track-shift,0px) bottom / 150% 22px no-repeat;
+  filter:drop-shadow(0 3px 3px #2b201b79);
+}
+.jp-rail-station {
+  position:absolute; left:var(--station-x,140%); bottom:calc(var(--road-foot,15%) + 20px);
+  width:min(66vw,1100px); margin:0; translate:-50% 0;
+  filter:drop-shadow(0 6px 5px #2b201b66);
+  pointer-events:none;
+}
+.jp-rail-station img {display:block; width:100%; height:auto;}
+.jp-rail-station figcaption {
+  position:absolute; left:49.3%; top:39%; translate:-50% -50%;
+  color:#d9c8a5; letter-spacing:.17em; white-space:nowrap;
+  font:600 clamp(15px,2.3vw,37px)/1 "Qiaopi WenKai", "KaiTi", serif;
+}
+.jp-road-signs {position:absolute; inset:0; pointer-events:none; transform:translate3d(var(--sign-shift,0),0,0);}
+.jp-road-sign {
+  position:absolute; left:47%; bottom:calc(var(--road-foot,15%) + clamp(28px,10vh,103px));
+  padding-bottom:clamp(23px,5.8vh,51px); translate:-50% 0;
+  color:#fbecd1; font:600 clamp(18px,2vw,28px)/1.05 system-ui,sans-serif;
+  filter:drop-shadow(2px 3px 2px #2d21196e);
+}
+.jp-road-sign + .jp-road-sign { bottom:calc(var(--road-foot,15%) + clamp(23px,9vh,94px));}
+.jp-road-sign::before {
+  content:""; position:absolute; top:50%; bottom:0; width:8px; left:44%;
+  background:linear-gradient(90deg,#4f3d2b,#927050 45%,#523e2b);
+}
+.jp-road-sign span {
+  position:relative; display:block; width:2.1em; padding:.19em .28em .21em 0; text-align:center;
+  background:linear-gradient(90deg,#44312425,#24191170),url("images/delivery/historic-timber.webp") center/cover #654834;
+  clip-path:polygon(3% 2%,82% 0,100% 50%,82% 100%,0 97%);
+  text-shadow:0 1px 2px #26190f;
+}
+:is(.jp-delivery-rider,.jp-parked-train) {
+  position:absolute;
+  left:var(--actor-x,40%);
+  bottom:var(--road-foot,15%);
+  width:var(--bike-width);
+  height:var(--bike-height);
+  object-fit:contain;
+  object-position:bottom;
+  transform:translate3d(-50%,var(--actor-bob,0),0) scaleX(var(--actor-facing,1));
+  opacity:var(--actor-opacity,1);
+  filter:drop-shadow(0 8px 5px #23231965);
+}
+.jp-delivery-rider[data-asset="cart"] {
+  width:min(43vw,690px);
+  height:min(39vh,365px);
+}
+:is(.jp-delivery-rider,.jp-parked-train)[data-asset="train"] {width:min(56vw,950px); height:min(37vh,350px);}
+.jp-delivery-rider {clip-path:inset(0 0 0 var(--transfer-clip,0px));}
+.jp-parked-train {left:var(--parked-x); z-index:1; transform:translateX(-50%);}
+.jp-delivery-road[data-departing="train"] .jp-rail-station {z-index:1;}
+.jp-delivery-relay {
+  position:absolute; z-index:1; left:var(--relay-x,118%);
+  bottom:calc(var(--road-foot,15%) - 10px);
+  width:min(77vw,1350px); max-height:88%; object-fit:contain; object-position:bottom;
+  transform:translateX(-50%);
+  filter:drop-shadow(0 6px 6px #26241864);
+  pointer-events:none;
+}
+.jp-delivery-approach {
+  position:absolute; right:calc(var(--home-gutter) - var(--home-slide,91%) - var(--home-nudge,0%));
+  bottom:calc(var(--road-foot,15%) + 8px);
+  display:flex; align-items:flex-end; gap:clamp(7px,1.45vw,26px);
+  width:max-content; pointer-events:none;
+}
+.jp-delivery-approach img {display:block;}
+.jp-delivery-approach > * {filter:drop-shadow(0 7px 5px #26241864);}
+.jp-delivery-home-front {
+  width:auto; height:auto; max-width:min(54vw,1050px); max-height:min(67vh,660px);
+}
+.jp-delivery-family-group {
+  position:relative; --family-height:calc(var(--bike-visual-height)*.97);
+}
+.jp-delivery-family-group img {width:auto; height:var(--family-height);}
+.jp-delivery-family-group[data-taller="older-brother"] .jp-delivery-home-relatives {height:calc(var(--family-height)*1.11);}
+.jp-delivery-taller-relative {position:absolute; bottom:0;}
+/* Follow the transparent space between the two people in each source image. */
+.jp-delivery-family-group[data-taller="uncle"] {
+  --seam:64% 0,64% 42%,57.5% 57.5%,57.5% 100%;
+  --growth-space:calc(var(--family-height)*.06);
+  padding-left:var(--growth-space);
+}
+[data-taller="uncle"] .jp-delivery-home-relatives {clip-path:polygon(var(--seam),100% 100%,100% 0);}
+[data-taller="uncle"] .jp-delivery-taller-relative {
+  left:var(--growth-space); clip-path:polygon(var(--seam),0 100%,0 0);
+  transform-origin:60% 100%; transform:scale(1.11);
+}
+.jp-delivery-family-group[data-taller="younger-brother"] {
+  --seam:53% 0,53% 45%,49% 56%,49% 100%;
+  padding-right:calc(var(--family-height)*.055);
+}
+[data-taller="younger-brother"] .jp-delivery-home-relatives {clip-path:polygon(var(--seam),0 100%,0 0);}
+[data-taller="younger-brother"] .jp-delivery-taller-relative {
+  left:0; clip-path:polygon(var(--seam),100% 100%,100% 0);
+  transform-origin:49% 100%; transform:scale(1.10);
+}
+.jp-delivery-handoff :is(img,svg) {
+  position:absolute;
+  inset:0;
+  width:100%;
+  height:100%;
+  object-fit:cover;
+  pointer-events:none;
+  user-select:none;
+  transform:scale(var(--home-zoom,1.02));
+  transform-origin:51% 52%;
+}
+.jp-handoff-ink {
+  mix-blend-mode:multiply;
+  font-family:"Qiaopi Ink Brush","KaiTi","Qiaopi WenKai",serif;
+  fill:#33241d;
+  opacity:.88;
+}
+.jp-handoff-ink text {text-anchor:middle;dominant-baseline:central;}
+.jp-delivery-shade {
+  pointer-events:none;
+  background:linear-gradient(180deg,#0a100fd2,transparent 24%,transparent 69%,#10100fd4),
+    radial-gradient(ellipse at 50% 47%, transparent 49%,#10101039 100%);
+}
+.jp-delivery-head {
+  position:absolute;
+  inset:max(20px,env(safe-area-inset-top)) clamp(18px,4.6vw,72px) auto;
+  display:grid;
+  grid-template-columns:minmax(0,1fr) auto;
+  align-items:center;
+  gap:4px 14px;
+  z-index:2;
+}
+.jp-delivery-head-actions {grid-column:2;display:flex;gap:12px;}
+.jp-delivery-name {margin:0 0 4px;font-size:clamp(24px,3.1vw,42px);font-weight:400;letter-spacing:.07em;}
+.jp-delivery-context {grid-column:1/-1;margin:0;color:#e0d3be;font-size:clamp(13px,1.4vw,17px);text-wrap:pretty;}
+.jp-delivery-step,.jp-delivery-subtitle {
+  font-family:"Qiaopi Delivery Labels","Qiaopi WenKai",serif;
+  font-weight:400;
+  font-synthesis:none;
+}
+.jp-delivery-step {
+  position:absolute;
+  left:clamp(18px,4.6vw,72px);
+  bottom:clamp(120px,19vh,168px);
+  max-width:calc(100% - 36px);
+  font-size:clamp(17px,2.35vw,30px);
+  letter-spacing:.085em;
+  text-shadow:0 2px 14px #080a08;
+}
+.jp-sea-mission, .jp-sea-wreck {
+  position:absolute; z-index:3; padding:12px 16px; color:#fff3dc;
+  background:#171b1ce0; border:1px solid #d5ac6973;
+}
+.jp-sea-mission {
+  inset:clamp(127px,19vh,184px) auto auto clamp(18px,4.6vw,72px);
+  max-width:calc(100% - 36px); font-size:clamp(13px,1.45vw,16px);
+}
+.jp-sea-mission p {margin:0 0 8px;}
+.jp-sea-mission label {display:flex; justify-content:space-between; gap:12px;}
+.jp-sea-mission meter {display:block; width:100%; height:11px; margin-top:4px;}
+.jp-sea-wreck {left:50%; top:50%; translate:-50% -50%; text-align:center; min-width:12rem;}
+.jp-sea-wreck h3 {margin:0 0 10px; font-size:22px; font-weight:400;}
+.jp-sea-wreck button {background:#4b3225; padding:0 16px; min-height:44px;}
+.jp-sea-route-notice {
+  position:absolute;
+  left:50%; top:50%; z-index:2;
+  translate:-50% -50%;
+  margin:0;
+  width:max-content; max-width:calc(100% - 32px);
+  color:#fff3dc;
+  text-align:center;
+  text-wrap:balance;
+  font-size:clamp(15px,1.85vw,22px);
+  pointer-events:none;
+}
+.jp-sea-route-notice:not(:empty) {
+  padding:9px 16px;
+  background:#17120ee0;
+  border-block:1px solid #d5ac6973;
+}
+.jp-delivery-subtitle {
+  position:absolute;
+  inset:auto 16px max(68px,calc(env(safe-area-inset-bottom) + 54px));
+  margin:0 auto;
+  width:fit-content;
+  max-width:min(38em,calc(100% - 32px));
+  padding:6px 12px;
+  background:#080806c9;
+  color:#fff3dc;
+  font-size:clamp(15px,1.8vw,22px);
+  line-height:1.55;
+  text-align:center;
+  text-wrap:balance;
+  pointer-events:none;
+}
+.jp-delivery-controls {
+  position:absolute;
+  inset:auto clamp(18px,4.6vw,72px) max(21px,calc(env(safe-area-inset-bottom) + 9px));
+  display:flex;
+  align-items:center;
+  gap:clamp(8px,2vw,20px);
+  width:fit-content;
+}
+.jp-delivery-steer {display:flex; gap:7px;}
+.jp-delivery-steer button {
+  touch-action:none; min-width:48px; min-height:44px; padding:0 8px;
+  background:#111c1dcc; color:#f1e6d2; border:1px solid #d0be9373;
+  border-radius:4px; font:600 13px/1 system-ui,sans-serif; cursor:pointer;
+}
+.jp-delivery-steer button span {color:#f4cf9a;}
+.jp-delivery-steer button:is(.is-held,:focus-visible) {background:#5d492d; outline:1px solid #f4cf9a;}
+.jp-delivery-touch {
+  position:absolute; z-index:3;
+  inset:auto max(16px,env(safe-area-inset-right)) max(14px,env(safe-area-inset-bottom)) max(16px,env(safe-area-inset-left));
+  display:flex; align-items:center; justify-content:space-between;
+  pointer-events:none;
+}
+.jp-touch-stick, .jp-touch-boost {
+  pointer-events:auto; touch-action:none; user-select:none; -webkit-user-select:none;
+  -webkit-tap-highlight-color:transparent;
+  color:#fff0d7; border:1px solid #e1c8a17a; background:#172120cf;
+}
+#jpDelivery[data-input="touch"] .jp-road-transfer {-webkit-tap-highlight-color:transparent;}
+.jp-touch-stick {
+  position:relative; display:grid; place-items:center;
+  width:clamp(72px,19vw,92px); aspect-ratio:1; border-radius:50%;
+  background:
+    linear-gradient(#e1c8a14a,#e1c8a14a) center / 1px 68% no-repeat,
+    linear-gradient(#e1c8a14a,#e1c8a14a) center / 68% 1px no-repeat,
+    #172120cf;
+}
+.jp-touch-stick span {
+  display:block; width:42%; aspect-ratio:1; border:1px solid #e2c499; border-radius:50%;
+  background:#807056; box-shadow:0 2px 6px #0008;
+  transform:translate(var(--stick-x,0px),var(--stick-y,0px));
+  pointer-events:none;
+}
+#jpDelivery:not([data-scene="sea"]) .jp-touch-stick {
+  background:linear-gradient(#e1c8a14a,#e1c8a14a) center / 76% 2px no-repeat #172120cf;
+}
+.jp-touch-boost {
+  width:clamp(55px,15vw,68px); aspect-ratio:1; border-radius:50%;
+  font:500 16px/1 system-ui,sans-serif;
+}
+.jp-touch-boost:is(.is-held,:focus-visible) {background:#7e5e32; border-color:#ffe0a6;}
+#jpDelivery[data-input="touch"]:has(.jp-delivery-touch:not([hidden])) .jp-delivery-subtitle {
+  bottom:calc(max(14px,env(safe-area-inset-bottom)) + clamp(84px,22vw,105px));
+}
+#jpDelivery[data-input="touch"] .jp-sea-navigation {
+  bottom:calc(max(14px,env(safe-area-inset-bottom)) + clamp(128px,32vw,150px));
+}
+.jp-sea-rain {
+  position:absolute; inset:-128px 0 0 -32px; pointer-events:none;
+  background:url("images/delivery/sea-rain.webp") repeat; animation:jpSeaRain .43s linear infinite;
+}
+@keyframes jpSeaRain {to {transform:translate3d(32px,128px,0);}}
+@media (prefers-reduced-motion:reduce) {.jp-sea-rain {display:none;}}
+.jp-delivery-button {
+  min-height:44px;
+  padding:0 4px;
+  color:inherit;
+  font:inherit;
+  font-size:15px;
+  white-space:nowrap;
+  background:none;
+  border:0;
+  cursor:pointer;
+}
+.jp-delivery-button:is(:hover,:focus-visible) {color:#fff;text-decoration:underline;text-underline-offset:6px;}
+.jp-delivery-button:focus-visible {outline:1px solid #d6b58d;outline-offset:3px;}
+.jp-delivery-button:disabled {opacity:.45;cursor:default;text-decoration:none;}
+.jp-delivery-credits,.jp-delivery-end {
+  position:absolute;
+  inset:0;
+  display:grid;
+  place-content:center;
+  justify-items:center;
+  text-align:center;
+  padding:74px max(18px,7vw);
+}
+.jp-delivery-caption {
+  max-width:32em;
+  margin:0;
+  font-size:clamp(16px,2vw,25px);
+  line-height:1.6;
+  white-space:pre-line;
+  text-wrap:pretty;
+}
+.jp-delivery-credits {gap:clamp(14px,3vh,29px);opacity:var(--caption-opacity,0);}
+.jp-delivery-archive {margin:0;}
+.jp-delivery-archive img {
+  display:block;
+  margin-inline:auto;
+  width:auto;
+  height:min(48vh,500px);
+  max-width:min(85vw,1020px);
+  object-fit:contain;
+}
+.jp-delivery-archive figcaption {margin-top:12px;color:#cdbfa7;font-size:clamp(13px,1.55vw,17px);}
+.jp-delivery-end h3 {
+  margin:0 0 21px;
+  font-size:clamp(39px,7vw,88px);
+  font-weight:400;
+  letter-spacing:.13em;
+}
+.jp-delivery-end-actions {display:flex; gap:22px;}
+@media(prefers-reduced-motion:no-preference) {
+  .jp-delivery-end:not([hidden]) {animation:jpDeliveryEnd 1s ease both;}
+  @keyframes jpDeliveryEnd {from{opacity:0;}to{opacity:1;}}
+}
+@media(max-aspect-ratio:3/4) {
+  .jp-delivery-road {--bike-width:29vw; --bike-height:22vh; --home-gutter:-5vw;}
+  .jp-delivery-rider[data-asset="cart"] {width:74vw; height:25vh;}
+  :is(.jp-delivery-rider,.jp-parked-train)[data-asset="train"] {width:82vw; height:24vh;}
+  .jp-rail-station {width:92vw; bottom:calc(var(--road-foot,15%) + 16px);}
+  .jp-delivery-relay {width:118vw; max-height:69%;}
+  .jp-delivery-home-front {max-width:58vw; max-height:55vw;}
+  .jp-road-transfer {left:50%; top:56%;}
+  #jpDelivery[data-scene="cycle"] .jp-road-transfer {top:65%;}
+  .jp-delivery-handoff :is(img,svg) {
+    inset:20% 0 auto;
+    height:58%;
+  }
+  .jp-delivery-end-actions {gap:16px;}
+}
+.jp-delivery-name:focus {outline:none;}
+#jpDelivery:is([data-scene="cycle"],[data-scene="cart"],[data-scene="train"]) .jp-delivery-step {
+  top:clamp(99px,16vh,143px); bottom:auto; margin:0;
+}
+@media(max-width:480px) {
+  .jp-sea-navigation {gap:4px; bottom:max(72px,calc(env(safe-area-inset-bottom) + 59px));}
+  .jp-sea-compass {transform:scale(.84); margin-inline:-4px;}
+  #jpDelivery[data-scene="sea"] .jp-delivery-subtitle {
+    bottom:max(127px,calc(env(safe-area-inset-bottom) + 115px));
+  }
+  .jp-sea-bearing {white-space:nowrap;}
+  .jp-delivery-steer {gap:4px;}
+  .jp-delivery-steer button {min-width:42px; padding:0 5px;}
+  .jp-delivery-head {gap:6px;}
+  .jp-delivery-head-actions {gap:6px;}
+  .jp-delivery-button {font-size:13px;}
+  #jpDelivery[data-scene="sea"] .jp-delivery-step {top:92px; bottom:auto; margin:0;}
+  .jp-delivery-archive img {height:min(45vh,360px);}
+}
+
+/* Continue the sealing transition until the first sea frame is ready. */
+.jp-delivery-enter {
+  position:absolute; inset:0; z-index:60; background:#000; opacity:0;
+  pointer-events:none; transition:opacity .26s ease;
+}
+.jp-delivery-enter.berthing {transition:none;}
+#jpDelivery.enter-cover .jp-delivery-enter {opacity:1; transition:none;}
+
+/* The manual popover keeps the paper motion above the letter dialog. */
+#jpSealStage {
+  position:fixed; inset:0; z-index:60; pointer-events:none; overflow:hidden;
+  width:100%; height:100%; max-width:none; max-height:none;
+  margin:0; padding:0; border:0; background:transparent; box-sizing:border-box;
+}
+#jpSealStage .jps-dim {
+  position:absolute; inset:0; z-index:1; background:#0b0705; opacity:0;
+}
+#jpSealStage .jps-black {
+  position:absolute; inset:0; z-index:4; background:#000; opacity:0;
+}
+/* 克隆件用 absolute 定位在 span 全屏的 #jpSealStage 上（left/top 直接取视口坐标），
+   比 fixed 更容易被舞台的 overflow 裁住，也避免 fixed 在某些祖先变换下错位。 */
+#jpSealStage .jps-clone {
+  position:absolute; margin:0 !important; box-sizing:border-box;
+  transform-origin:50% 50%; will-change:transform,opacity; pointer-events:none;
+  /* 2026-12-11：试过再叠 contain:layout paint style 压重绘范围，实测无帧率收益，
+     而且 3D 折叠时会把克隆件多裁一刀，故不加。 */
+}
+#jpSealStage .jps-clone figcaption {display:none;}
+/* 克隆件隐藏了 figcaption，图注占的高度会让批封内层留出一条透明带——
+   放大遮镜头时会露缝，这里让内层吃满克隆件高度。 */
+#jpSealStage .jp-envelope-inner, #jpSealStage .jp-letter-writing {height:100%;}
+#jpSealStage .jps-sheet {z-index:2; transform-style:preserve-3d;}
+#jpSealStage .jps-paper-panel {position:absolute; inset-block:0; transform-style:preserve-3d; will-change:transform;}
+#jpSealStage :is(.jps-paper-front,.jps-paper-back) {position:absolute; inset:0; overflow:hidden; backface-visibility:hidden;}
+#jpSealStage .jps-paper-front .jp-letter-sheet {margin:0; max-width:none;}
+#jpSealStage .jps-paper-back {
+  transform:rotateY(180deg); background:#e4d3b1;
+  background-image:linear-gradient(90deg,#62482a5c 0,#f9ecce20 7%,#f0dfbc 45%,#c5ae8952 100%);
+  box-shadow:inset 0 0 14px #72503535;
+}
+#jpSealStage .jps-envelope {z-index:3;}
+/* ⭐2026-12-11：批封上沿的「墙边」。
+   中式竖式信封从正面看，前片的顶边就是信封的上轮廓（封舌在背面翻折），
+   所以纸是从这条上沿钻到前片后面去的。能让眼睛读出「塞进去」的，不是一条暗缝，
+   而是这块接触阴影：前片挡光，压在它后面的纸一定是由下往上越来越暗。
+   ⚠️ 上一版把暗带画在上沿**内侧**（top:1px），结果压住的是批封自己的纸边，
+   整条上沿变成一个「货架」，纸看起来只是被直线截断 —— 这就是用户说
+   「没有塞进去的效果」的直接原因。内侧一格都不能占，全在上沿之外。 */
+#jpSealStage .jps-edge {
+  position:absolute; left:0; right:0; top:-30px; height:30px; z-index:2;
+  pointer-events:none; opacity:0;
+  background:linear-gradient(180deg,
+    #1a0d0500 0,
+    #1a0d0524 38%,
+    #170d0570 72%,
+    #0f0803c0 100%);
+}
+/* 缝口本身：上沿外 5px 处一条 3px 的暗线（封舌与前片之间张开的那道口子）。
+   只有 3px，且全在上沿之外，不会像上一版那样把批封自己的纸边压成「货架」。 */
+#jpSealStage .jps-edge::before {
+  content:''; position:absolute; left:0; right:0; bottom:2px; height:3px;
+  background:linear-gradient(180deg,#150b05c4 0,#0b0603ee 100%);
+  border-radius:1px;
+}
+/* 上沿的切边：纸芯那 1px 是受光的，压在被插进来的批笺上，
+   把「被一条直线截断」变成「被一张纸的边压住」。 */
+#jpSealStage .jps-edge::after {
+  content:''; position:absolute; left:-1px; right:-1px; bottom:-1px; height:2px;
+  background:linear-gradient(180deg,#fffdf0e0 0,#eadcc1a8 62%,#8b6b4430 100%);
+  box-shadow:0 1px 1.5px #1a0e0626;
+}
+@media (prefers-reduced-motion: reduce) {
+  #jpSealStage .jps-clone {will-change:auto;}
+}
