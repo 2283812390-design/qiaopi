@@ -9233,10 +9233,15 @@ body:not(.photo-wall-active) #wt-crisp-title{display:none!important;}
               (record.source ? section('展签资料', '<p>' + esc(record.source) + '</p>') : '');
             reading.innerHTML = section('白话解读', '<p>' + esc(record.translation) + '</p>', 'cm-translation') +
               (record.back ? section('批底 · 回批存根', '<p>' + esc(record.back) + '</p>') : '') +
-              section('原件与展签照片', '<div class="cm-evidence-links">' + record.evidence.map(function(item){
-                return '<a href="' + esc(item.src) + '" target="_blank" rel="noopener">' + esc(item.label) +
+              // 二五四轮（用户）：证据链接只保留最后一项（原摄照片·含展签 / 展柜全景），
+              //   前两项（批封原照、批笺原照）在左侧图片栏已有，链接行不再重复，且只留一个自然排到最前。
+              section('原件与展签照片', '<div class="cm-evidence-links">' + (function(){
+                const ev = record.evidence || [];
+                if(!ev.length) return '';
+                const keep = ev[ev.length - 1];
+                return '<a href="' + esc(keep.src) + '" target="_blank" rel="noopener">' + esc(keep.label) +
                   '<span aria-hidden="true">↗</span></a>';
-              }).join('') + '</div>');
+              })() + '</div>');
           } else {
             info.textContent = card.el.dataset.desc || '';
             reading.replaceChildren();
