@@ -509,6 +509,12 @@
   .jp-delivery-archive img {height:min(45vh,360px);}
 }
 
+@media (max-height:480px) {
+  .jp-delivery-credits {padding-block:64px 48px; gap:10px;}
+  .jp-delivery-archive img {height:min(39dvh,360px);}
+  .jp-delivery-archive figcaption {margin-top:7px;}
+}
+
 /* Continue the sealing transition until the first sea frame is ready. */
 .jp-delivery-enter {
   position:absolute; inset:0; z-index:60; background:#000; opacity:0;
