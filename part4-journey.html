@@ -1983,14 +1983,15 @@ button:focus-visible,a:focus-visible,[tabindex]:focus-visible{outline:2px solid 
 
     const mapStage = document.getElementById('jrRegion');
     const deliveryOverlay = document.getElementById('jpDelivery');
-    window.__isStoryMap = () => locked() && mapStage.classList.contains('show') &&
-      filmLayer.hidden && !filmDesk.open && !deliveryOverlay.open;
-    const mapMusicObserver = new MutationObserver(() => window.__sfx?.syncExhibitMusic?.());
+    const storyQuestions = filmDesk.querySelector('form');
+    window.__isStoryMusicStage = () => locked() && filmLayer.hidden && !deliveryOverlay.open &&
+      (filmDesk.open ? !storyQuestions.hidden : mapStage.classList.contains('show'));
+    const storyMusicObserver = new MutationObserver(() => window.__sfx?.syncExhibitMusic?.());
     for(const [element, attribute] of [
       [body, 'class'], [mapStage, 'class'], [filmLayer, 'hidden'],
-      [filmDesk, 'open'], [deliveryOverlay, 'open']
+      [filmDesk, 'open'], [storyQuestions, 'hidden'], [deliveryOverlay, 'open']
     ]){
-      mapMusicObserver.observe(element, {attributes:true, attributeFilter:[attribute]});
+      storyMusicObserver.observe(element, {attributes:true, attributeFilter:[attribute]});
     }
 
     function suspendForFilm(){
@@ -3207,6 +3208,6 @@ button:focus-visible,a:focus-visible,[tabindex]:focus-visible{outline:2px solid 
   startSpace(directAtlas && !historyFlight ? true : undefined, coverAtlas && !historyFlight, historyFlight);
   if(directAtlas && !historyFlight) window.__journeyEnterDirect();
   </script>
-  <script src="qiaopi-sfx.js?v=atlas-music"></script>
+  <script src="qiaopi-sfx.js?v=story-task-music"></script>
 </body>
 </html>

@@ -1691,7 +1691,7 @@ body:not(.photo-wall-active) #wt-crisp-title{display:none!important;}
     </div>
     <button type="button" class="enter-hint" id="enterHint">进入展览</button>
     <button type="button" class="loader-skip" id="loaderSkip">跳过开场</button>
-    <a class="jp-cover-link" href="part4-journey.html?atlas=1&amp;v=atlas-music">故事地图</a>
+    <a class="jp-cover-link" href="part4-journey.html?atlas=1&amp;v=story-task-music">故事地图</a>
     <!-- ⭐一七三轮（用户图2）：加载完成终幕——批封三联 + 侨批大字 + 副题 + 印签行 + 点击进入 -->
     <!-- ⭐二零一：#snd-hint「点击任意处 · 开启声音」已删（用户：声音默认自动打开，不要引导点击的提示） -->
     <div id="loader-veil" aria-hidden="true"></div>
@@ -5416,7 +5416,7 @@ body:not(.photo-wall-active) #wt-crisp-title{display:none!important;}
       window.__sfx?.syncExhibitMusic?.();
       var frame=document.createElement('iframe'); frame.id='qiaopi-part4-frame';
       frame.title=fromCover ? '故事地图' : '一封侨批的旅程';
-      const journeyUrl = 'part4-journey.html?v=atlas-music';
+      const journeyUrl = 'part4-journey.html?v=story-task-music';
       frame.src = atlas ? journeyUrl + '&atlas=1&entry=' + (fromCover ? 'cover-frame' : 'history-frame') : journeyUrl;
       if(historyFlight) frame.src += '&earth=1';
       frame.allow='autoplay; fullscreen'; frame.setAttribute('allowfullscreen','');
@@ -13256,7 +13256,7 @@ body:not(.photo-wall-active) #wt-crisp-title{display:none!important;}
   })();
   </script>
 
-  <script src="qiaopi-sfx.js?v=atlas-music"></script>
+  <script src="qiaopi-sfx.js?v=story-task-music"></script>
   <script>qiaopiOpeningHandoff.revealOpening();</script>
 </body>
 </html>

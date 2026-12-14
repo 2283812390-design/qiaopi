@@ -540,12 +540,12 @@
         roadSpeechStop(duration);
         creditsStop(duration);
       }
-      function isStoryMapVisible(){
+      function isStoryMusicStageVisible(){
         const frame = document.getElementById('qiaopi-part4-frame');
-        if(!frame) return window.__isStoryMap?.();
+        if(!frame) return window.__isStoryMusicStage?.();
         if(frame.style.visibility === 'hidden') return false;
         try{
-          return frame.contentWindow?.__isStoryMap?.();
+          return frame.contentWindow?.__isStoryMusicStage?.();
         }catch(error){
           return false;
         }
@@ -556,7 +556,7 @@
         const inCorridor = classes.contains('photo-wall-active') && classes.contains('hud-on');
         const inExhibit = !window.__spaceActive && !classes.contains('journey-active') &&
           !classes.contains('part4-embedded') && (inCorridor || window.__isEnvelopeExhibit?.());
-        const playing = (inExhibit || isStoryMapVisible()) && ctx.state === 'running' && !document.hidden &&
+        const playing = (inExhibit || isStoryMusicStageVisible()) && ctx.state === 'running' && !document.hidden &&
           !window.__isMuted?.() && !window.__qiaopiFilmPlaying &&
           !window.__rewindActive && !window.__wallRewindDrive && !window.__rwLoaderActive &&
           !classes.contains('rewinding') &&
