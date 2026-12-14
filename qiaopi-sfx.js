@@ -540,16 +540,26 @@
         roadSpeechStop(duration);
         creditsStop(duration);
       }
+      function isStoryMapVisible(){
+        const frame = document.getElementById('qiaopi-part4-frame');
+        if(!frame) return window.__isStoryMap?.();
+        if(frame.style.visibility === 'hidden') return false;
+        try{
+          return frame.contentWindow?.__isStoryMap?.();
+        }catch(error){
+          return false;
+        }
+      }
       function syncExhibitMusic(){
         if(!ctx || !document.body) return;
         const classes = document.body.classList;
         const inCorridor = classes.contains('photo-wall-active') && classes.contains('hud-on');
-        const inExhibit = inCorridor || window.__isEnvelopeExhibit?.();
-        const playing = inExhibit && ctx.state === 'running' && !document.hidden &&
-          !window.__isMuted?.() && !window.__qiaopiFilmPlaying && !window.__spaceActive &&
+        const inExhibit = !window.__spaceActive && !classes.contains('journey-active') &&
+          !classes.contains('part4-embedded') && (inCorridor || window.__isEnvelopeExhibit?.());
+        const playing = (inExhibit || isStoryMapVisible()) && ctx.state === 'running' && !document.hidden &&
+          !window.__isMuted?.() && !window.__qiaopiFilmPlaying &&
           !window.__rewindActive && !window.__wallRewindDrive && !window.__rwLoaderActive &&
-          !classes.contains('rewinding') && !classes.contains('journey-active') &&
-          !classes.contains('part4-embedded') &&
+          !classes.contains('rewinding') &&
           !document.querySelector('.opening-handoff:not([data-phase="revealing"])');
         const reading = document.querySelector('#card-modal.is-open, #pifenInfo.is-open');
         const target = playing ? (reading ? .27 : .75) : 0;
@@ -558,7 +568,7 @@
         if(playing && !musicBus){
           musicBus = ctx.createGain();
           musicBus.gain.value = 0;
-          // The same progression continues while scene effects fade between exhibit sections.
+          // Give the shared background music its own level across scene transitions.
           musicBus.connect(ctx.destination);
         }
         if(musicBus) musicBus.gain.setTargetAtTime(target, ctx.currentTime, .22);
@@ -577,9 +587,9 @@
           const element = document.getElementById(id);
           if(element) musicObserver.observe(element, {attributes:true, attributeFilter:['class']});
         }
-        window.addEventListener('qiaopi-sound-change', syncExhibitMusic);
-        document.addEventListener('visibilitychange', syncExhibitMusic);
       }
+      window.addEventListener('qiaopi-sound-change', syncExhibitMusic);
+      document.addEventListener('visibilitychange', syncExhibitMusic);
 
       window.__sfx = { paper: paper, seal: seal, whoosh: whoosh, tick: tick, inkStroke: inkStroke,
         cardLift: cardLift, paperReturn: paperReturn, glide: glide, arrival: arrival, tunnelMix,tunnelStop,cloudMix,cloudStop,cloudTransition,envelopeMotion,syncExhibitMusic,
