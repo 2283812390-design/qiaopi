@@ -4207,16 +4207,19 @@ body:not(.photo-wall-active) #wt-crisp-title{display:none!important;}
     //   fixed 覆盖层压在 scrollY=0 上），rect 门控判不出开屏。判据：
     //   loader 已收起(.done) && 非照片墙(photo-wall-active) && 非隧道(#tunnel-canvas)
     //   = 批封下滑解体段。开屏/倒流 loader、照片墙（含标题段/dive）、隧道/太空段一律隐藏。
-    function updateNavDotsVisibility(){
-      const loaderEl = document.getElementById('loader');
+    function isEnvelopeExhibit(){
       const ts = document.getElementById('title-stage');
-      const titleUp = !!(ts && !ts.classList.contains('is-hidden'));   // 标题段（墙前/回开屏页）
-      const inJourney = !!(loaderEl && loaderEl.classList.contains('done'))
+      const titleUp = !!(ts && !ts.classList.contains('is-hidden'));
+      return loader.classList.contains('done')
         && !titleUp
         && !document.body.classList.contains('title-return')
         && !document.body.classList.contains('photo-wall-active')
         && !document.getElementById('tunnel-canvas')
         && !document.getElementById('space-canvas');
+    }
+    window.__isEnvelopeExhibit = isEnvelopeExhibit;
+    function updateNavDotsVisibility(){
+      const inJourney = isEnvelopeExhibit();
       navDots.classList.toggle('journey-on', inJourney);
       if(navDots.inert === inJourney) navDots.inert = !inJourney;
     }
@@ -4760,8 +4763,6 @@ body:not(.photo-wall-active) #wt-crisp-title{display:none!important;}
       //   批封介绍弹窗——弹窗开着会触发 tick 的 modal 暂停（「倒流停在批封屏要按键」根因），
       //   也是截图里「批封屏悬空弹窗」的残留来源。
       if(window.__closePifenInfo) window.__closePifenInfo();
-      // ⭐ 2026-12-13：倒流点火同步收掉解体段和弦乐（倒流有自己的过场音，不叠两层）
-      if(window.__sfx && window.__sfx.historyMusicMix) window.__sfx.historyMusicMix(false);
       document.body.classList.add('rewinding', 'fx-hush');   // fx-hush：停漂浮动画省合成开销
     }
     // ⭐ 第七十二轮追加：撤销倒流意图 —— 场景还定格在底部解体态、一次都没真正倒退时，
@@ -5412,10 +5413,7 @@ body:not(.photo-wall-active) #wt-crisp-title{display:none!important;}
       let mapVisible;
       const mapReady = atlas ? new Promise(resolve => {mapVisible=resolve;}) : undefined;
       window.__spaceActive=true; window.__fxPause=true;
-      // ⭐ 2026-12-13：太空段起手显式掐掉解体段和弦乐。
-      //   不能只靠主 tick 里的开关：__fxPause 一置位 tick 就早退，historyMusicMix(false)
-      //   永远等不到调用 ⇒ 进第四部分后旧和弦乐继续飘（探针实测 15 个振荡器）。
-      if(window.__sfx && window.__sfx.historyMusicMix) window.__sfx.historyMusicMix(false);
+      window.__sfx?.syncExhibitMusic?.();
       var frame=document.createElement('iframe'); frame.id='qiaopi-part4-frame';
       frame.title=fromCover ? '故事地图' : '一封侨批的旅程';
       frame.src=atlas ? 'part4-journey.html?atlas=1&entry='+(fromCover?'cover-frame':'history-frame') : 'part4-journey.html';
@@ -5848,21 +5846,6 @@ body:not(.photo-wall-active) #wt-crisp-title{display:none!important;}
       }
       lastTurnSound = turnSound;
       lastCardSound = cardSound;
-
-      // ⭐ 2026-12-13：侨批解体段和弦乐（用户：给解体阶段配和照片墙一样的和弦音效）。
-      //   进段判据 = 已开始解体（explode>0.02）且不在照片墙 / 太空 / 倒流 / 影片态。
-      //   音色与节奏直接复用照片墙那套（qiaopi-sfx.js 的 wallChords + note），此处只负责开关。
-      //   ⚠️ 与照片墙 musicBus 互斥：照片墙激活时照片墙自己播，本函数返回 false 停掉，
-      //      避免两套和弦叠在一起（用户明确说"一样的"，不是"再来一层"）。
-      if(window.__sfx && window.__sfx.historyMusicMix){
-        const inHistoryMusic = pose.explode > 0.02 &&
-          !window.__photoWallActive && !window.__spaceActive && !rewindDrive &&
-          !window.__rewindActive && !window.__wallRewindDrive && !window.__rwLoaderActive &&
-          !window.__qiaopiFilmPlaying && !document.body.classList.contains('journey-active') &&
-          !document.body.classList.contains('rewinding') &&
-          !(window.__isMuted && window.__isMuted());
-        window.__sfx.historyMusicMix(inHistoryMusic);
-      }
 
       // 第二部分批封屏 → 第三部分 3D 侨批：侨批「不消失」的丝滑交叉淡入
       // 2D 信封随滚动淡出，底层 3D 信封（progress=0 同为正脸、居中、同尺寸）淡入；
@@ -13268,7 +13251,7 @@ body:not(.photo-wall-active) #wt-crisp-title{display:none!important;}
   })();
   </script>
 
-  <script src="qiaopi-sfx.js"></script>
+  <script src="qiaopi-sfx.js?v=exhibit-music"></script>
   <script>qiaopiOpeningHandoff.revealOpening();</script>
 </body>
 </html>

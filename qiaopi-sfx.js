@@ -15,7 +15,7 @@
           ctx = new AC();
           sceneBus = ctx.createGain();
           sceneBus.connect(ctx.destination);
-          ctx.addEventListener('statechange', syncWallMusic);
+          ctx.addEventListener('statechange', syncExhibitMusic);
           (window.__sndCtxs = window.__sndCtxs || []).push(ctx);   // 接入统一静音总线
         }catch(e){ ctx = null; }
         return ctx;
@@ -525,25 +525,13 @@
       function fadeScene(duration){
         if(!ctx || ctx.state !== 'running') return;
         const previous = sceneBus;
-        const previousMusic = musicBus;
         sceneBus = ctx.createGain();
         sceneBus.connect(ctx.destination);
-        clearInterval(musicTimer);
-        musicTimer = 0;
-        musicBus = null;
-        musicVolume = 0;
-        // ⭐ 2026-12-13：历史段和弦乐跟随转场一起收掉并重置总线（旧 bus 连着将断开的 sceneBus）
-        clearInterval(histTimer);
-        histTimer = 0;
-        histBus = null;
-        histOn = null; histOpen = null;
+        syncExhibitMusic();
         const now = ctx.currentTime;
         previous.gain.setValueAtTime(1, now);
         previous.gain.linearRampToValueAtTime(0, now + duration / 1000);
-        setTimeout(() => {
-          previousMusic?.disconnect();
-          previous.disconnect();
-        }, duration + 25);
+        setTimeout(() => previous.disconnect(), duration + 25);
         writingStop(duration);
         tunnelStop(duration);
         cloudStop(duration);
@@ -552,20 +540,26 @@
         roadSpeechStop(duration);
         creditsStop(duration);
       }
-      function syncWallMusic(){
+      function syncExhibitMusic(){
         if(!ctx || !document.body) return;
-        var dialog = document.getElementById('card-modal');
-        var playing = ctx.state === 'running' && document.body.classList.contains('photo-wall-active') &&
-          document.body.classList.contains('hud-on') && !document.hidden && !window.__qiaopiFilmPlaying && !window.__spaceActive &&
-          !window.__photoWall?.leaving?.() && !document.querySelector('.opening-handoff:not([data-phase="revealing"])') &&
-          !(window.__isMuted && window.__isMuted());
-        var target = playing ? (dialog?.classList.contains('is-open') ? .27 : .75) : 0;
+        const classes = document.body.classList;
+        const inCorridor = classes.contains('photo-wall-active') && classes.contains('hud-on');
+        const inExhibit = inCorridor || window.__isEnvelopeExhibit?.();
+        const playing = inExhibit && ctx.state === 'running' && !document.hidden &&
+          !window.__isMuted?.() && !window.__qiaopiFilmPlaying && !window.__spaceActive &&
+          !window.__rewindActive && !window.__wallRewindDrive && !window.__rwLoaderActive &&
+          !classes.contains('rewinding') && !classes.contains('journey-active') &&
+          !classes.contains('part4-embedded') &&
+          !document.querySelector('.opening-handoff:not([data-phase="revealing"])');
+        const reading = document.querySelector('#card-modal.is-open, #pifenInfo.is-open');
+        const target = playing ? (reading ? .27 : .75) : 0;
         if(musicVolume === target) return;
         musicVolume = target;
         if(playing && !musicBus){
           musicBus = ctx.createGain();
           musicBus.gain.value = 0;
-          musicBus.connect(sceneBus);
+          // The same progression continues while scene effects fade between exhibit sections.
+          musicBus.connect(ctx.destination);
         }
         if(musicBus) musicBus.gain.setTargetAtTime(target, ctx.currentTime, .22);
         if(playing && !musicTimer){
@@ -576,63 +570,27 @@
           musicTimer = 0;
         }
       }
-      // ⭐ 2026-12-13：侨批解体段和弦乐 —— 与照片墙「同一套」和弦 / 音色 / 节奏（用户要求）。
-      //   直接复用 wallChords 四组和弦与 note() 正弦长衰减参数（错位 .42s 起音、7.1s 尾、
-      //   attack 1.15/1.8），听感与照片墙完全一致；只换一条独立 bus，避免和照片墙
-      //   musicBus / musicTimer 互相踩状态。由主 tick 按 explode 进度开/关（见 60fps 的调用点）。
-      //   ⚠️ fadeScene 会重建 sceneBus 并 disconnect 旧总线：此处必须一并重置 histBus，
-      //      否则历史 bus 仍连着已断开的 sceneBus，之后永久无声。
-      var histBus = null, histTimer = 0, histChord = 0, histOn = null, histOpen = null, histDialogEl;
-      function playHistChord(){
-        if(!histBus) return;
-        var a = ok('histChord', 0); if(!a) return;      // ok() 内含静音/后台/影片播放门
-        var t = a.currentTime;
-        wallChords[histChord++ % wallChords.length].forEach(function(hz, index){
-          note(a, histBus, t + index * .42, hz, .026 / (index + 1), 7.1, index ? 1.15 : 1.8);
-        });
-      }
-      function historyMusicMix(on){
-        if(!ctx) return;
-        if(!histDialogEl) histDialogEl = document.getElementById('card-modal');
-        var open = !!(histDialogEl && histDialogEl.classList.contains('is-open'));
-        // 每帧都会被 tick 调用：开关与弹窗态都没变就直接返回，省掉后续调度开销
-        if(histOn === on && histOpen === open) return;
-        histOn = on; histOpen = open;
-        // 与照片墙同口径：常态 .75，详情窗打开时压到 .27
-        var target = on ? (open ? .27 : .75) : 0;
-        if(on && !histBus){
-          histBus = ctx.createGain();
-          histBus.gain.value = 0;
-          histBus.connect(sceneBus);
-        }
-        if(histBus) histBus.gain.setTargetAtTime(target, ctx.currentTime, .3);
-        if(on && !histTimer){
-          playHistChord();
-          histTimer = window.setInterval(playHistChord, 5300);
-        } else if(!on && histTimer){
-          clearInterval(histTimer);
-          histTimer = 0;
-        }
-      }
       if(document.getElementById('snd-toggle')){
-        var musicObserver = new MutationObserver(syncWallMusic);
+        var musicObserver = new MutationObserver(syncExhibitMusic);
         musicObserver.observe(document.body, {attributes:true, attributeFilter:['class']});
-        var dialog = document.getElementById('card-modal');
-        if(dialog) musicObserver.observe(dialog, {attributes:true, attributeFilter:['class']});
-        window.addEventListener('qiaopi-sound-change', syncWallMusic);
-        document.addEventListener('visibilitychange', syncWallMusic);
+        for(const id of ['loader', 'title-stage', 'card-modal', 'pifenInfo']){
+          const element = document.getElementById(id);
+          if(element) musicObserver.observe(element, {attributes:true, attributeFilter:['class']});
+        }
+        window.addEventListener('qiaopi-sound-change', syncExhibitMusic);
+        document.addEventListener('visibilitychange', syncExhibitMusic);
       }
 
       window.__sfx = { paper: paper, seal: seal, whoosh: whoosh, tick: tick, inkStroke: inkStroke,
-        cardLift: cardLift, paperReturn: paperReturn, glide: glide, arrival: arrival, tunnelMix,tunnelStop,cloudMix,cloudStop,cloudTransition,envelopeMotion,historyMusicMix,
+        cardLift: cardLift, paperReturn: paperReturn, glide: glide, arrival: arrival, tunnelMix,tunnelStop,cloudMix,cloudStop,cloudTransition,envelopeMotion,syncExhibitMusic,
         writingMix, writingStop, coin:coin, deskPick:deskPick, deskDrop:deskDrop, deskCheck:deskCheck, seaMix:seaMix, seaStop:seaStop, landfall:landfall,
         prepareRoad:prepareRoad, roadRoll:roadRoll, roadStop:roadStop, hoof:hoof, bicycleBell:bicycleBell, horseNeigh:horseNeigh,
         trainRoll, roadDialogue, roadSpeechStop, creditsMix, creditsStop, fadeMedia, fadeScene, exhibitWind, boatBump:boatBump, boatBreak,
         ready: function(){
           if(window.__isMuted && window.__isMuted()) return;
           var a=ac();
-          if(a && a.state==='suspended') return a.resume().then(syncWallMusic).catch(function(){});
-          else syncWallMusic();
+          if(a && a.state==='suspended') return a.resume().then(syncExhibitMusic).catch(function(){});
+          else syncExhibitMusic();
         }
       };
     })();
